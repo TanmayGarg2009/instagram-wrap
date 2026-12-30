@@ -12,6 +12,7 @@ Turn any Meta Instagram JSON export `.zip` into **6 shareable 9:16 story slides 
 - **10-Step Annotated Export Guide** — Phone-frame stepper & grid view with blurred personal info and tap-target arrows (`public/steps/step-01.png` – `step-10.png`).
 - **Streaming ZIP Parsing (`@zip.js/zip.js`)** — Uses `BlobReader` to read only the ZIP central directory and stream `.json` entries lazily (skips all media files completely), so even **200 MB–2 GB exports work smoothly on phones** without loading the whole archive into RAM. Properly decodes Meta's UTF-8 mojibake (emojis & Devanagari cleanly preserved) and excludes duplicate `"Reacted ... to your message"` stubs & self-DM notepads.
 - **Interactive Studio** — Filter by timeframe (`All Time`, `2026`, `2025`, `Last 12 mo`), exclude specific chats, switch templates live, and download single or all 6 slides as `1080×1920` PNGs.
+- **Works Offline (Installable PWA)** — Powered by `vite-plugin-pwa` (Workbox service worker + Web App Manifest + Cloudflare Pages `_headers`). After the first load, the app shell, all 10 step-guide screenshots, cached fonts, and streaming ZIP parsing work with **zero internet connection**—users can even **Add to Home Screen** on Android/iOS.
 - **Optional Google Drive Backup Hook** — Disabled by default; see [`docs/GOOGLE_DRIVE_SETUP.md`](./docs/GOOGLE_DRIVE_SETUP.md) for a zero-secret Google Apps Script Web App integration.
 
 ## Local Development

@@ -110,6 +110,8 @@ export default function App() {
   const [exportSlideIndex, setExportSlideIndex] = useState(0);
   const [exportStatus, setExportStatus] = useState('');
   const [isExporting, setIsExporting] = useState(false);
+  const [installPrompt, setInstallPrompt] = useState(null);
+  const [isOffline, setIsOffline] = useState(() => !navigator.onLine);
 
   const fileInputRef = useRef(null);
   const exportStageRef = useRef(null);
@@ -119,6 +121,29 @@ export default function App() {
     if (!rawParsed) return SAMPLE_WRAP;
     return computeStatsFromParsed(rawParsed, { timeframe, excludedFolders });
   }, [rawParsed, timeframe, excludedFolders]);
+
+  useEffect(() => {
+    const onBeforeInstall = (e) => {
+      e.preventDefault();
+      setInstallPrompt(e);
+    };
+    const onOnline = () => setIsOffline(false);
+    const onOffline = () => setIsOffline(true);
+    window.addEventListener('beforeinstallprompt', onBeforeInstall);
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+    return () => {
+      window.removeEventListener('beforeinstallprompt', onBeforeInstall);
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
+    };
+  }, []);
+
+  const handleInstallApp = async () => {
+    if (!installPrompt) return;
+    await installPrompt.prompt();
+    setInstallPrompt(null);
+  };
 
   useEffect(() => {
     const onKeyDown = (e) => {
@@ -295,12 +320,28 @@ export default function App() {
               <div className="trust-row">
                 <span className="trust-item">
                   <ShieldCheck size={16} />
-                  <span>Runs client-side in your browser</span>
+                  <span>Works 100% offline once loaded</span>
                 </span>
                 <span className="trust-item">
                   <Lock size={16} />
                   <span>Never asks for your IG password</span>
                 </span>
+                {installPrompt && (
+                  <button
+                    type="button"
+                    className="btn btn-ghost"
+                    style={{ padding: '7px 14px', fontSize: 12 }}
+                    onClick={handleInstallApp}
+                  >
+                    <Download size={14} />
+                    <span>Install app</span>
+                  </button>
+                )}
+                {isOffline && (
+                  <span className="trust-item" style={{ color: '#67e8f9' }}>
+                    <span>Offline mode active</span>
+                  </span>
+                )}
               </div>
             </div>
 
