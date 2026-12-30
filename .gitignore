@@ -1,0 +1,14 @@
+node_modules
+dist
+dist-ssr
+.env
+.env.*
+!.env.example
+*.local
+*.log
+*.zip
+wrapped_stats.json
+wrapped_summary.md
+parse_ig.py
+.DS_Store
+Thumbs.db
