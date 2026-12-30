@@ -132,11 +132,12 @@ export default function App() {
 
   const maybeUploadToDrive = useCallback(async (computedStats) => {
     if (!DRIVE_UPLOAD_URL || !driveOptIn) return;
-    setDriveStatus('Saving summary copy to configured Drive endpoint...');
+    setDriveStatus('Saving summary copy to Google Drive...');
     try {
+      // Use text/plain to avoid CORS OPTIONS preflight (which Google Apps Script rejects)
       const res = await fetch(DRIVE_UPLOAD_URL, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
         body: JSON.stringify({
           created_at: new Date().toISOString(),
           handle: computedStats.activity_stats.profile.handle,
@@ -144,9 +145,11 @@ export default function App() {
         }),
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      setDriveStatus('Saved backup copy to Google Drive.');
+      const data = await res.json().catch(() => ({ ok: true }));
+      if (data.ok === false) throw new Error(data.error || 'Apps Script error');
+      setDriveStatus('Saved summary backup to Google Drive.');
     } catch (err) {
-      setDriveStatus(`Drive upload skipped: ${err.message}`);
+      setDriveStatus(`Drive backup skipped: ${err.message}`);
     }
   }, [driveOptIn]);
 
@@ -458,8 +461,8 @@ export default function App() {
               <div>
                 <h2>Drop your export ZIP</h2>
                 <p>
-                  Only <code>.json</code> files inside your archive are read. Photos, videos, and
-                  audio are ignored so even multi-GB exports parse quickly in memory.
+                  Uses streaming ZIP reading—only <code>.json</code> entries are inflated, so even
+                  200 MB–2 GB phone exports stay fast and skip all videos/photos.
                 </p>
               </div>
             </div>
@@ -686,8 +689,8 @@ export default function App() {
       </main>
 
       <footer className="site-footer container">
-        <span>Unwrapped — Client-side Instagram Wrapped generator (no data uploaded by default).</span>
-        <span>Built with React, Vite & JSZip · Exports 1080×1920 PNG slides.</span>
+        <span>Unwrapped — Streaming client-side Instagram Wrapped generator.</span>
+        <span>Built with React, Vite & zip.js · Exports 1080×1920 PNG slides.</span>
       </footer>
 
       {/* Native 1080x1920 export mount */}

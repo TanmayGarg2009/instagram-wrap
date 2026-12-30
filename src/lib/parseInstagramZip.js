@@ -1,4 +1,4 @@
-import JSZip from 'jszip';
+import { BlobReader, TextWriter, ZipReader } from '@zip.js/zip.js';
 
 const utf8Decoder = new TextDecoder('utf-8', { fatal: true });
 const REACTED_MSG_RE = /^Reacted\s+.+?\s+to your message\s*$/s;
@@ -16,7 +16,6 @@ const EMOJI_RE =
 
 function fixMojibake(value) {
   if (typeof value === 'string') {
-    // Only attempt latin1 -> utf8 decoding when all chars fit in byte range 0..255
     let hasHighLatin = false;
     for (let i = 0; i < value.length; i += 1) {
       const code = value.charCodeAt(i);
@@ -165,153 +164,209 @@ function inTimeframe(ms, timeframe) {
   return true;
 }
 
+function isRelevantJson(relPath) {
+  const p = relPath.toLowerCase();
+  return (
+    (p.includes('messages/inbox/') && /\/message_\d+\.json$/.test(p)) ||
+    p.endsWith('personal_information/personal_information.json') ||
+    p.endsWith('signup_details.json') ||
+    p.endsWith('likes/liked_posts.json') ||
+    p.endsWith('likes/liked_comments.json') ||
+    p.endsWith('comments/post_comments_1.json') ||
+    p.endsWith('media/stories.json') ||
+    p.endsWith('media/reels.json') ||
+    p.endsWith('media/reposts.json') ||
+    p.endsWith('saved/saved_posts.json') ||
+    p.endsWith('story_interactions/story_likes.json') ||
+    p.endsWith('story_interactions/polls.json') ||
+    p.endsWith('followers_and_following/followers_1.json') ||
+    p.endsWith('followers_and_following/following.json') ||
+    p.endsWith('followers_and_following/close_friends.json') ||
+    p.endsWith('other_categories_used_to_reach_you.json')
+  );
+}
+
 const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 
+/**
+ * Memory-safe streaming ZIP reader using @zip.js/zip.js BlobReader.
+ * Reads ONLY the ZIP central directory and inflates ONLY the matching .json files,
+ * so even 200 MB–2 GB Instagram export ZIPs work smoothly on phones without loading media into RAM.
+ */
 export async function readInstagramZip(files, onProgress = () => {}) {
   const fileList = Array.isArray(files) ? files : [files];
-  const jsonEntries = [];
   const parsed = {
-    threads: new Map(), // folder -> { folder, title, participants, messages[] }
+    threads: new Map(), // folder -> { folder, title, participants, messages[] (slimmed) }
     profile: null,
     signupTs: null,
-    likedPosts: [],
+    likedPostsSlim: [], // [{ ms, owner, tags }] — 10x smaller in mobile RAM
     likedCommentsCount: 0,
-    comments: [],
-    stories: [],
-    reels: [],
-    reposts: [],
-    savedPosts: [],
-    storyLikes: [],
-    polls: [],
+    commentsTs: [],
+    storiesTs: [],
+    reelsCount: 0,
+    repostsTs: [],
+    savedTs: [],
+    storyLikesTs: [],
+    pollsTs: [],
     followersCount: 0,
     followingCount: 0,
     closeFriendsCount: 0,
     adCategories: [],
   };
 
-  onProgress(8, 'Scanning ZIP archive(s) for JSON files...');
-  for (const file of fileList) {
-    const zip = await JSZip.loadAsync(file);
-    zip.forEach((relPath, entry) => {
-      if (!entry.dir && relPath.toLowerCase().endsWith('.json')) {
-        jsonEntries.push({ relPath: relPath.replace(/\\/g, '/'), entry });
+  let totalJsonFound = 0;
+  let totalProcessed = 0;
+
+  onProgress(5, 'Reading ZIP directory (skipping media files)...');
+  const readers = [];
+  const relevantEntries = [];
+
+  try {
+    for (const file of fileList) {
+      const reader = new ZipReader(new BlobReader(file), { useWebWorkers: false });
+      readers.push(reader);
+      const entries = await reader.getEntries();
+      for (const entry of entries) {
+        if (entry.directory) continue;
+        const relPath = entry.filename.replace(/\\/g, '/');
+        if (relPath.toLowerCase().endsWith('.json')) {
+          totalJsonFound += 1;
+          if (isRelevantJson(relPath)) {
+            relevantEntries.push({ relPath, entry });
+          }
+        }
       }
-    });
-  }
-
-  if (jsonEntries.length === 0) {
-    throw new Error(
-      'No .json files found inside this ZIP. Make sure you chose Format: JSON (not HTML) when exporting from Instagram.'
-    );
-  }
-
-  const relevant = jsonEntries.filter(({ relPath }) => {
-    const p = relPath.toLowerCase();
-    return (
-      p.includes('messages/inbox/') ||
-      p.endsWith('personal_information/personal_information.json') ||
-      p.endsWith('signup_details.json') ||
-      p.endsWith('likes/liked_posts.json') ||
-      p.endsWith('likes/liked_comments.json') ||
-      p.endsWith('comments/post_comments_1.json') ||
-      p.endsWith('media/stories.json') ||
-      p.endsWith('media/reels.json') ||
-      p.endsWith('media/reposts.json') ||
-      p.endsWith('saved/saved_posts.json') ||
-      p.endsWith('story_interactions/story_likes.json') ||
-      p.endsWith('story_interactions/polls.json') ||
-      p.endsWith('followers_and_following/followers_1.json') ||
-      p.endsWith('followers_and_following/following.json') ||
-      p.endsWith('followers_and_following/close_friends.json') ||
-      p.endsWith('other_categories_used_to_reach_you.json')
-    );
-  });
-
-  if (relevant.length === 0) {
-    throw new Error(
-      'Found JSON files, but none matched an Instagram export structure. Please upload the original Meta Instagram ZIP.'
-    );
-  }
-
-  for (let i = 0; i < relevant.length; i += 1) {
-    const { relPath, entry } = relevant[i];
-    const p = relPath.toLowerCase();
-    if (i % 4 === 0 || i === relevant.length - 1) {
-      const pct = Math.round(12 + (i / relevant.length) * 76);
-      onProgress(pct, `Reading ${relPath.split('/').pop()} (${i + 1}/${relevant.length})...`);
     }
 
-    let raw;
-    try {
-      const text = await entry.async('string');
-      raw = fixMojibake(JSON.parse(text));
-    } catch {
-      continue;
+    if (totalJsonFound === 0) {
+      throw new Error(
+        'No .json files found inside this ZIP. Make sure you chose Format: JSON (not HTML) when exporting from Instagram.'
+      );
     }
 
-    if (p.includes('messages/inbox/') && /\/message_\d+\.json$/.test(p)) {
-      const parts = relPath.split('/');
-      const inboxIdx = parts.findIndex((s) => s.toLowerCase() === 'inbox');
-      const folder = inboxIdx >= 0 ? parts[inboxIdx + 1] : parts[parts.length - 2];
-      if (!parsed.threads.has(folder)) {
-        parsed.threads.set(folder, {
-          folder,
-          title: raw.title || folder,
-          participants: (raw.participants || []).map((x) => x.name || ''),
-          messages: [],
-        });
-      }
-      const bucket = parsed.threads.get(folder);
-      if (Array.isArray(raw.messages)) {
-        bucket.messages.push(...raw.messages);
-      }
-    } else if (p.endsWith('personal_information/personal_information.json')) {
-      const u = raw?.profile_user?.[0]?.string_map_data || {};
-      parsed.profile = {
-        display_name: u.Name?.value || u.Username?.value || 'Instagram User',
-        handle: u.Username?.value || 'instagram',
-      };
-    } else if (p.endsWith('signup_details.json')) {
-      parsed.signupTs =
-        raw?.account_history_registration_info?.[0]?.string_map_data?.Time?.timestamp || null;
-    } else if (p.endsWith('likes/liked_posts.json')) {
-      if (Array.isArray(raw)) parsed.likedPosts.push(...raw);
-      else if (Array.isArray(raw?.likes_media_likes)) parsed.likedPosts.push(...raw.likes_media_likes);
-    } else if (p.endsWith('likes/liked_comments.json')) {
-      const arr = raw?.likes_comment_likes || [];
-      parsed.likedCommentsCount = arr.length;
-    } else if (p.endsWith('comments/post_comments_1.json')) {
-      if (Array.isArray(raw)) parsed.comments.push(...raw);
-    } else if (p.endsWith('media/stories.json')) {
-      parsed.stories = raw?.ig_stories || [];
-    } else if (p.endsWith('media/reels.json')) {
-      parsed.reels = raw?.ig_reels_media || [];
-    } else if (p.endsWith('media/reposts.json')) {
-      if (Array.isArray(raw)) parsed.reposts = raw;
-    } else if (p.endsWith('saved/saved_posts.json')) {
-      if (Array.isArray(raw)) parsed.savedPosts = raw;
-      else if (Array.isArray(raw?.saved_saved_media)) parsed.savedPosts = raw.saved_saved_media;
-    } else if (p.endsWith('story_interactions/story_likes.json')) {
-      if (Array.isArray(raw)) parsed.storyLikes = raw;
-    } else if (p.endsWith('story_interactions/polls.json')) {
-      if (Array.isArray(raw)) parsed.polls = raw;
-    } else if (p.endsWith('followers_and_following/followers_1.json')) {
-      if (Array.isArray(raw)) parsed.followersCount = raw.length;
-    } else if (p.endsWith('followers_and_following/following.json')) {
-      parsed.followingCount = (raw?.relationships_following || []).length;
-    } else if (p.endsWith('followers_and_following/close_friends.json')) {
-      parsed.closeFriendsCount = Array.isArray(raw) ? raw.length : 0;
-    } else if (p.endsWith('other_categories_used_to_reach_you.json')) {
-      parsed.adCategories = extractLabelValues(raw).Name || [];
+    if (relevantEntries.length === 0) {
+      throw new Error(
+        'Found JSON files, but none matched an Instagram export structure. Please select the original Meta Instagram ZIP.'
+      );
     }
+
+    for (let i = 0; i < relevantEntries.length; i += 1) {
+      const { relPath, entry } = relevantEntries[i];
+      const p = relPath.toLowerCase();
+      if (i % 2 === 0 || i === relevantEntries.length - 1) {
+        const pct = Math.round(12 + (i / relevantEntries.length) * 80);
+        onProgress(pct, `Streaming ${relPath.split('/').pop()} (${i + 1}/${relevantEntries.length})...`);
+      }
+
+      let raw;
+      try {
+        const text = await entry.getData(new TextWriter('utf-8'));
+        raw = fixMojibake(JSON.parse(text));
+      } catch {
+        continue;
+      }
+      totalProcessed += 1;
+
+      if (p.includes('messages/inbox/') && /\/message_\d+\.json$/.test(p)) {
+        const parts = relPath.split('/');
+        const inboxIdx = parts.findIndex((s) => s.toLowerCase() === 'inbox');
+        const folder = inboxIdx >= 0 ? parts[inboxIdx + 1] : parts[parts.length - 2];
+        if (!parsed.threads.has(folder)) {
+          parsed.threads.set(folder, {
+            folder,
+            title: raw.title || folder,
+            participants: (raw.participants || []).map((x) => x.name || ''),
+            messages: [],
+          });
+        }
+        const bucket = parsed.threads.get(folder);
+        // Slim each message right away to minimize phone RAM usage
+        for (const m of raw.messages || []) {
+          const content = m.content || '';
+          if (REACTED_MSG_RE.test(content)) {
+            bucket.reactionStubs = (bucket.reactionStubs || 0) + 1;
+            continue;
+          }
+          bucket.messages.push({
+            s: m.sender_name || '',
+            t: m.timestamp_ms || 0,
+            c: content && !content.endsWith('sent an attachment.') ? content : '',
+            sh: m.share
+              ? {
+                  link: m.share.link || '',
+                  owner: m.share.original_content_owner || '',
+                  prof: Boolean(m.share.profile_share_username),
+                }
+              : null,
+            rx: Array.isArray(m.reactions) ? m.reactions.map((r) => r.reaction || '') : null,
+          });
+        }
+      } else if (p.endsWith('personal_information/personal_information.json')) {
+        const u = raw?.profile_user?.[0]?.string_map_data || {};
+        parsed.profile = {
+          display_name: u.Name?.value || u.Username?.value || 'Instagram User',
+          handle: u.Username?.value || 'instagram',
+        };
+      } else if (p.endsWith('signup_details.json')) {
+        parsed.signupTs =
+          raw?.account_history_registration_info?.[0]?.string_map_data?.Time?.timestamp || null;
+      } else if (p.endsWith('likes/liked_posts.json')) {
+        const items = Array.isArray(raw) ? raw : raw?.likes_media_likes || [];
+        for (const item of items) {
+          const ts = item.timestamp || item.string_list_data?.[0]?.timestamp || 0;
+          const { ownerUsername, hashtags } = extractOwnerAndTags(item);
+          parsed.likedPostsSlim.push({
+            ms: ts ? ts * 1000 : 0,
+            owner: ownerUsername,
+            tags: hashtags,
+          });
+        }
+      } else if (p.endsWith('likes/liked_comments.json')) {
+        parsed.likedCommentsCount = (raw?.likes_comment_likes || []).length;
+      } else if (p.endsWith('comments/post_comments_1.json')) {
+        for (const c of Array.isArray(raw) ? raw : []) {
+          parsed.commentsTs.push((c?.string_map_data?.Time?.timestamp || 0) * 1000);
+        }
+      } else if (p.endsWith('media/stories.json')) {
+        for (const s of raw?.ig_stories || []) {
+          parsed.storiesTs.push((s?.creation_timestamp || 0) * 1000);
+        }
+      } else if (p.endsWith('media/reels.json')) {
+        parsed.reelsCount = (raw?.ig_reels_media || []).length;
+      } else if (p.endsWith('media/reposts.json')) {
+        for (const r of Array.isArray(raw) ? raw : []) {
+          parsed.repostsTs.push((r?.timestamp || 0) * 1000);
+        }
+      } else if (p.endsWith('saved/saved_posts.json')) {
+        const items = Array.isArray(raw) ? raw : raw?.saved_saved_media || [];
+        for (const s of items) parsed.savedTs.push((s?.timestamp || 0) * 1000);
+      } else if (p.endsWith('story_interactions/story_likes.json')) {
+        for (const s of Array.isArray(raw) ? raw : []) parsed.storyLikesTs.push((s?.timestamp || 0) * 1000);
+      } else if (p.endsWith('story_interactions/polls.json')) {
+        for (const pl of Array.isArray(raw) ? raw : []) parsed.pollsTs.push((pl?.timestamp || 0) * 1000);
+      } else if (p.endsWith('followers_and_following/followers_1.json')) {
+        if (Array.isArray(raw)) parsed.followersCount = raw.length;
+      } else if (p.endsWith('followers_and_following/following.json')) {
+        parsed.followingCount = (raw?.relationships_following || []).length;
+      } else if (p.endsWith('followers_and_following/close_friends.json')) {
+        parsed.closeFriendsCount = Array.isArray(raw) ? raw.length : 0;
+      } else if (p.endsWith('other_categories_used_to_reach_you.json')) {
+        parsed.adCategories = extractLabelValues(raw).Name || [];
+      }
+    }
+  } finally {
+    await Promise.all(readers.map((r) => r.close().catch(() => {})));
   }
 
-  // Fallback self display name detection if personal_information.json wasn't present
+  if (totalProcessed === 0) {
+    throw new Error('Could not read any valid JSON entries from this archive.');
+  }
+
   if (!parsed.profile) {
     const senderCounts = new Map();
     for (const thread of parsed.threads.values()) {
       for (const m of thread.messages) {
-        if (m.sender_name) inc(senderCounts, m.sender_name);
+        if (m.s) inc(senderCounts, m.s);
       }
     }
     const topSender = topEntries(senderCounts, 1)[0]?.key || 'Instagram User';
@@ -321,7 +376,7 @@ export async function readInstagramZip(files, onProgress = () => {}) {
     };
   }
 
-  onProgress(96, 'Crunching your Wrapped stats...');
+  onProgress(97, 'Crunching your Wrapped stats...');
   const stats = computeStatsFromParsed(parsed, { timeframe: 'alltime', excludedFolders: [] });
   onProgress(100, 'Ready!');
   return { rawParsed: parsed, stats };
@@ -359,6 +414,8 @@ export function computeStatsFromParsed(parsed, { timeframe = 'alltime', excluded
 
   for (const thread of parsed.threads.values()) {
     if (excludedSet.has(thread.folder)) continue;
+    reactionStubsExcluded += thread.reactionStubs || 0;
+
     const isSelfChat =
       thread.participants.length <= 1 &&
       (!thread.participants[0] || thread.participants[0] === selfName);
@@ -376,12 +433,7 @@ export function computeStatsFromParsed(parsed, { timeframe = 'alltime', excluded
     const tDates = new Set();
 
     for (const msg of thread.messages) {
-      const content = msg.content || '';
-      if (REACTED_MSG_RE.test(content)) {
-        reactionStubsExcluded += 1;
-        continue;
-      }
-      const ms = msg.timestamp_ms || 0;
+      const ms = msg.t || 0;
       if (!inTimeframe(ms, timeframe)) continue;
 
       if (isSelfChat) {
@@ -394,7 +446,7 @@ export function computeStatsFromParsed(parsed, { timeframe = 'alltime', excluded
         maxMs = maxMs === null ? ms : Math.max(maxMs, ms);
       }
 
-      const isSelf = msg.sender_name === selfName;
+      const isSelf = msg.s === selfName;
       if (isSelf) {
         sent += 1;
         totalSent += 1;
@@ -418,8 +470,8 @@ export function computeStatsFromParsed(parsed, { timeframe = 'alltime', excluded
         inc(dayChatCounts.get(dayKey), displayTitle);
       }
 
-      if (msg.share && typeof msg.share === 'object') {
-        const link = msg.share.link || '';
+      if (msg.sh) {
+        const link = msg.sh.link;
         if (link.includes('/reel/')) {
           tReels += 1;
           reelsTotal += 1;
@@ -430,25 +482,25 @@ export function computeStatsFromParsed(parsed, { timeframe = 'alltime', excluded
             tReelsRecv += 1;
             reelsReceived += 1;
           }
-          if (msg.share.original_content_owner) {
-            inc(sharedReelCreators, msg.share.original_content_owner);
-          }
+          if (msg.sh.owner) inc(sharedReelCreators, msg.sh.owner);
         } else if (link.includes('/p/')) {
           postsTotal += 1;
         } else if (link.includes('/stories/')) {
           storiesTotal += 1;
-        } else if (msg.share.profile_share_username) {
+        } else if (msg.sh.prof) {
           profilesTotal += 1;
         }
       }
 
-      for (const r of msg.reactions || []) {
-        const em = normalizeEmoji(r.reaction || '');
-        if (em) inc(reactionAll, em);
+      if (msg.rx) {
+        for (const rawRx of msg.rx) {
+          const em = normalizeEmoji(rawRx);
+          if (em) inc(reactionAll, em);
+        }
       }
 
-      if (isSelf && content && !content.endsWith('sent an attachment.')) {
-        for (const em of extractEmojis(content)) inc(textSelf, em);
+      if (isSelf && msg.c) {
+        for (const em of extractEmojis(msg.c)) inc(textSelf, em);
       }
     }
 
@@ -489,21 +541,17 @@ export function computeStatsFromParsed(parsed, { timeframe = 'alltime', excluded
     ? topEntries(dayChatCounts.get(busiestDay.key) || new Map(), 1)[0] || { key: '', count: 0 }
     : { key: '', count: 0 };
 
-  // Likes & engagement filtered by timeframe
   const likedOwners = new Map();
   const nicheTags = new Map();
   const likeMonths = new Map();
   let postsLiked = 0;
 
-  for (const item of parsed.likedPosts) {
-    const ts = item.timestamp || item.string_list_data?.[0]?.timestamp || 0;
-    const ms = ts ? ts * 1000 : 0;
-    if (ms && !inTimeframe(ms, timeframe)) continue;
+  for (const item of parsed.likedPostsSlim) {
+    if (item.ms && !inTimeframe(item.ms, timeframe)) continue;
     postsLiked += 1;
-    if (ms) inc(likeMonths, formatMonthKey(ms));
-    const { ownerUsername, hashtags } = extractOwnerAndTags(item);
-    if (ownerUsername) inc(likedOwners, ownerUsername);
-    for (const tag of hashtags) {
+    if (item.ms) inc(likeMonths, formatMonthKey(item.ms));
+    if (item.owner) inc(likedOwners, item.owner);
+    for (const tag of item.tags) {
       if (
         !GENERIC_TAGS.has(tag) &&
         !tag.startsWith('fyp') &&
@@ -517,32 +565,8 @@ export function computeStatsFromParsed(parsed, { timeframe = 'alltime', excluded
     }
   }
 
+  const countInTf = (arr) => arr.filter((ms) => !ms || inTimeframe(ms, timeframe)).length;
   const busiestLikeMonth = topEntries(likeMonths, 1)[0] || { key: '', count: 0 };
-  const commentsPosted = parsed.comments.filter((c) => {
-    const ts = c?.string_map_data?.Time?.timestamp || 0;
-    return !ts || inTimeframe(ts * 1000, timeframe);
-  }).length;
-  const storiesPosted = parsed.stories.filter((s) => {
-    const ts = s?.creation_timestamp || 0;
-    return !ts || inTimeframe(ts * 1000, timeframe);
-  }).length;
-  const repostsCount = parsed.reposts.filter((r) => {
-    const ts = r?.timestamp || 0;
-    return !ts || inTimeframe(ts * 1000, timeframe);
-  }).length;
-  const storyLikesCount = parsed.storyLikes.filter((s) => {
-    const ts = s?.timestamp || 0;
-    return !ts || inTimeframe(ts * 1000, timeframe);
-  }).length;
-  const pollsCount = parsed.polls.filter((p) => {
-    const ts = p?.timestamp || 0;
-    return !ts || inTimeframe(ts * 1000, timeframe);
-  }).length;
-  const savedCount = parsed.savedPosts.filter((s) => {
-    const ts = s?.timestamp || 0;
-    return !ts || inTimeframe(ts * 1000, timeframe);
-  }).length;
-
   const top1 = threadsSummary[0];
   const top1Pct = top1 && totalMessages ? ((top1.total_messages / totalMessages) * 100).toFixed(1) : '0';
   const peakLabel = `${String(peakHour).padStart(2, '0')}:00–${String((peakHour + 1) % 24).padStart(2, '0')}:00`;
@@ -643,13 +667,13 @@ export function computeStatsFromParsed(parsed, { timeframe = 'alltime', excluded
       engagement: {
         posts_liked: postsLiked,
         comments_liked: parsed.likedCommentsCount,
-        comments_posted: commentsPosted,
-        stories_posted: storiesPosted,
-        reels_posted: parsed.reels.length,
-        reposts: repostsCount,
-        saved_posts: savedCount,
-        story_likes_given: storyLikesCount,
-        story_polls_created_or_interacted: pollsCount,
+        comments_posted: countInTf(parsed.commentsTs),
+        stories_posted: countInTf(parsed.storiesTs),
+        reels_posted: parsed.reelsCount,
+        reposts: countInTf(parsed.repostsTs),
+        saved_posts: countInTf(parsed.savedTs),
+        story_likes_given: countInTf(parsed.storyLikesTs),
+        story_polls_created_or_interacted: countInTf(parsed.pollsTs),
         busiest_like_month: { month: busiestLikeMonth.key, count: busiestLikeMonth.count },
         top_liked_creators: topEntries(likedOwners, 6, 'username'),
         top_niche_hashtags: topEntries(nicheTags, 10, 'hashtag'),
