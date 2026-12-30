@@ -1,5 +1,5 @@
 import React from 'react';
-import { DEFAULT_CUSTOMIZATION, FONT_OPTIONS } from '../data/templates';
+import { DEFAULT_CUSTOMIZATION, FONT_OPTIONS, TEMPLATES } from '../data/templates';
 
 const fmtNum = (n) => new Intl.NumberFormat('en-US').format(Number(n) || 0);
 
@@ -23,8 +23,18 @@ const fmtDateShort = (iso) => {
   return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
 };
 
-function buildCustomVars(c) {
+function resolveFontCss(fontId, customFontFamily) {
+  if (fontId === 'custom' && customFontFamily) {
+    return `'${customFontFamily}', 'Noto Sans Devanagari', sans-serif`;
+  }
+  const f = FONT_OPTIONS.find((x) => x.id === fontId);
+  return f?.css || '';
+}
+
+function buildCustomVars(c, templateId, customFontFamily) {
   const vars = {};
+  const isLight = TEMPLATES.find((t) => t.id === templateId)?.isLight;
+
   if (c.accentColor) {
     vars['--s-accent'] = c.accentColor;
     vars['--s-bar-1'] = c.accent2Color
@@ -39,16 +49,33 @@ function buildCustomVars(c) {
   if (c.accent2Color) {
     vars['--s-bar-2'] = c.accent2Color;
   }
-  if (c.bgColor) {
-    vars.background = c.bgColor;
+
+  if (c.bgMode === 'gradient') {
+    vars.background = `linear-gradient(${c.gradAngle ?? 145}deg, ${c.gradStart || '#141b41'}, ${c.gradEnd || '#46123a'})`;
+  } else if (c.bgMode === 'solid' || c.bgColor) {
+    vars.background = c.bgColor || (isLight ? '#f5f0e6' : '#070914');
   }
+
   if (c.textColor) {
     vars['--s-text'] = c.textColor;
   }
-  if (c.fontId && c.fontId !== 'template') {
-    const f = FONT_OPTIONS.find((x) => x.id === c.fontId);
-    if (f?.css) vars['--s-display-font'] = f.css;
+
+  const displayCss = resolveFontCss(c.fontId, customFontFamily);
+  if (displayCss) vars['--s-display-font'] = displayCss;
+
+  const bodyCss = resolveFontCss(c.bodyFontId, customFontFamily);
+  if (bodyCss) vars.fontFamily = bodyCss;
+
+  if (c.headingScale && c.headingScale !== 1) {
+    vars['--s-heading-scale'] = String(c.headingScale);
   }
+  if (c.letterSpacing) {
+    vars['--s-heading-track'] = `${c.letterSpacing}em`;
+  }
+  if (c.textTransform && c.textTransform !== 'none') {
+    vars['--s-heading-transform'] = c.textTransform;
+  }
+
   if (c.radius !== null && c.radius !== undefined) {
     vars['--s-radius'] = `${c.radius}px`;
     vars['--s-radius-lg'] = `${Math.min(60, c.radius + 8)}px`;
@@ -57,64 +84,88 @@ function buildCustomVars(c) {
   if (c.blur !== null && c.blur !== undefined) {
     vars['--s-blur'] = c.blur > 0 ? `blur(${c.blur}px) saturate(160%)` : 'none';
   }
+  if (c.cardOpacity !== null && c.cardOpacity !== undefined) {
+    const a = (c.cardOpacity / 100).toFixed(2);
+    const aStrong = Math.min(1, c.cardOpacity / 100 + 0.08).toFixed(2);
+    vars['--s-card-bg'] = isLight
+      ? `rgba(255, 255, 255, ${a})`
+      : `rgba(255, 255, 255, ${(c.cardOpacity / 100 * 0.35).toFixed(2)})`;
+    vars['--s-card-strong-bg'] = isLight
+      ? `rgba(255, 255, 255, ${aStrong})`
+      : `rgba(255, 255, 255, ${(Math.min(0.45, c.cardOpacity / 100 * 0.45)).toFixed(2)})`;
+  }
+  if (c.borderWidth !== null && c.borderWidth !== undefined) {
+    const col = isLight ? 'rgba(17,19,23,0.22)' : 'rgba(255,255,255,0.26)';
+    vars['--s-border'] = `${c.borderWidth}px solid ${col}`;
+    vars['--s-border-strong'] = `${Math.min(6, c.borderWidth + 1)}px solid ${isLight ? '#111317' : 'rgba(255,255,255,0.36)'}`;
+  }
   return vars;
 }
 
-function SlideBackdrop({ templateId, slideIndex, custom }) {
+const ORB_PALETTES = {
+  glass: [
+    ['#5b4bff', '#06b6d4', '#f43f5e'],
+    ['#f43f5e', '#7c3aed', '#f59e0b'],
+    ['#06b6d4', '#4f46e5', '#10b981'],
+    ['#f59e0b', '#ec4899', '#6366f1'],
+    ['#3b82f6', '#f43f5e', '#06b6d4'],
+    ['#7c3aed', '#06b6d4', '#fb7185'],
+  ],
+  emerald: [['#10b981', '#0f766e', '#34d399']],
+  sakura: [['#f472b6', '#c084fc', '#fb7185']],
+  vaporwave: [['#ff2e97', '#00f5ff', '#7a04eb']],
+  amber: [['#f59e0b', '#ea580c', '#fbbf24']],
+  oceanic: [['#38bdf8', '#6366f1', '#0ea5e9']],
+};
+
+function SlideBackdrop({ templateId, slideIndex, custom, customBgImage }) {
   const orbOpacity = custom.orbOpacity ?? 0.78;
   const showGrid = custom.showGrid ?? true;
+  const showRings = custom.showRings ?? true;
 
-  if (templateId === 'glass') {
-    const sets = [
-      ['#5b4bff', '#06b6d4', '#f43f5e'],
-      ['#f43f5e', '#7c3aed', '#f59e0b'],
-      ['#06b6d4', '#4f46e5', '#10b981'],
-      ['#f59e0b', '#ec4899', '#6366f1'],
-      ['#3b82f6', '#f43f5e', '#06b6d4'],
-      ['#7c3aed', '#06b6d4', '#fb7185'],
-    ];
-    const [base1, base2, base3] = sets[slideIndex % sets.length];
-    const c1 = custom.accentColor || base1;
-    const c2 = custom.accent2Color || base2;
-    const c3 = base3;
-    return (
-      <div className="slide-bg-layer">
-        <div className="bg-orb" style={{ width: 760, height: 760, top: -180, left: -170, background: `radial-gradient(circle, ${c1}, transparent 70%)`, opacity: orbOpacity }} />
-        <div className="bg-orb" style={{ width: 700, height: 700, top: 520, right: -190, background: `radial-gradient(circle, ${c2}, transparent 70%)`, opacity: orbOpacity }} />
-        <div className="bg-orb" style={{ width: 720, height: 720, bottom: -180, left: 150, background: `radial-gradient(circle, ${c3}, transparent 70%)`, opacity: orbOpacity * 0.9 }} />
-        {showGrid && <div className="bg-grid-sheen" />}
-        <div className="bg-ring" style={{ width: 620, height: 620, top: 220, right: -220 }} />
-        <div className="bg-ring" style={{ width: 440, height: 440, bottom: 180, left: -150 }} />
-      </div>
-    );
-  }
+  const orbSet = ORB_PALETTES[templateId];
+  const renderOrbs = () => {
+    if (templateId === 'sunset') {
+      const c1 = custom.accent2Color || '#ff9a5a';
+      const c2 = custom.accentColor || '#e1306c';
+      return (
+        <>
+          <div className="bg-orb" style={{ width: 820, height: 820, top: -200, right: -160, background: `radial-gradient(circle, ${c1}, transparent 68%)`, opacity: orbOpacity * 0.9 }} />
+          <div className="bg-orb" style={{ width: 780, height: 780, top: 560, left: -200, background: `radial-gradient(circle, ${c2}, transparent 68%)`, opacity: orbOpacity }} />
+          <div className="bg-orb" style={{ width: 760, height: 760, bottom: -190, right: 60, background: 'radial-gradient(circle, #833ab4, transparent 70%)', opacity: orbOpacity }} />
+        </>
+      );
+    }
+    if (orbSet) {
+      const [b1, b2, b3] = orbSet[slideIndex % orbSet.length];
+      const c1 = custom.accentColor || b1;
+      const c2 = custom.accent2Color || b2;
+      return (
+        <>
+          <div className="bg-orb" style={{ width: 760, height: 760, top: -180, left: -170, background: `radial-gradient(circle, ${c1}, transparent 70%)`, opacity: orbOpacity }} />
+          <div className="bg-orb" style={{ width: 700, height: 700, top: 520, right: -190, background: `radial-gradient(circle, ${c2}, transparent 70%)`, opacity: orbOpacity }} />
+          <div className="bg-orb" style={{ width: 720, height: 720, bottom: -180, left: 150, background: `radial-gradient(circle, ${b3}, transparent 70%)`, opacity: orbOpacity * 0.88 }} />
+        </>
+      );
+    }
+    return null;
+  };
 
-  if (templateId === 'sunset') {
-    const c1 = custom.accent2Color || '#ff9a5a';
-    const c2 = custom.accentColor || '#e1306c';
-    return (
-      <div className="slide-bg-layer">
-        <div className="bg-orb" style={{ width: 820, height: 820, top: -200, right: -160, background: `radial-gradient(circle, ${c1}, transparent 68%)`, opacity: orbOpacity * 0.9 }} />
-        <div className="bg-orb" style={{ width: 780, height: 780, top: 560, left: -200, background: `radial-gradient(circle, ${c2}, transparent 68%)`, opacity: orbOpacity }} />
-        <div className="bg-orb" style={{ width: 760, height: 760, bottom: -190, right: 60, background: 'radial-gradient(circle, #833ab4, transparent 70%)', opacity: orbOpacity }} />
-        {showGrid && <div className="bg-grid-sheen" />}
-      </div>
-    );
-  }
+  return (
+    <div className="slide-bg-layer">
+      {customBgImage && (
+        <>
+          <img src={customBgImage} alt="" className="custom-bg-photo" />
+          <div className="custom-bg-dim" style={{ opacity: custom.bgImageDim ?? 0.45 }} />
+        </>
+      )}
 
-  if (templateId === 'editorial') {
-    return (
-      <div className="slide-bg-layer">
-        {showGrid && <div className="editorial-corner-rule" />}
-        <div className="editorial-watermark">UNWRAPPED</div>
-      </div>
-    );
-  }
+      {!customBgImage && renderOrbs()}
 
-  if (templateId === 'neon') {
-    return (
-      <div className="slide-bg-layer">
-        {showGrid && <div className="neon-grid-bg" />}
+      {showGrid && templateId === 'editorial' && <div className="editorial-corner-rule" />}
+      {templateId === 'editorial' && <div className="editorial-watermark">UNWRAPPED</div>}
+      {showGrid && templateId === 'neon' && <div className="neon-grid-bg" />}
+      {templateId === 'neon' && (
         <div
           className="neon-glow-strip"
           style={
@@ -123,29 +174,55 @@ function SlideBackdrop({ templateId, slideIndex, custom }) {
               : undefined
           }
         />
-      </div>
-    );
-  }
+      )}
+      {showGrid && templateId === 'mono' && <div className="mono-grid-bg" />}
+      {showGrid && templateId === 'vaporwave' && <div className="vaporwave-horizon" />}
+      {showGrid &&
+        !['editorial', 'neon', 'mono', 'vaporwave'].includes(templateId) && (
+          <div className="bg-grid-sheen" />
+        )}
 
-  // mono
-  return (
-    <div className="slide-bg-layer">
-      {showGrid && <div className="mono-grid-bg" />}
+      {showRings &&
+        !['editorial', 'neon', 'mono'].includes(templateId) && (
+          <>
+            <div className="bg-ring" style={{ width: 620, height: 620, top: 220, right: -220 }} />
+            <div className="bg-ring" style={{ width: 440, height: 440, bottom: 180, left: -150 }} />
+          </>
+        )}
+
+      {custom.showGrain && <div className="fx-grain" />}
+      {custom.showVignette && <div className="fx-vignette" />}
     </div>
   );
 }
 
-function Frame({ templateId, slideIndex, stats, footerRight, custom, includeBars, children }) {
+function Frame({
+  templateId,
+  slideIndex,
+  stats,
+  footerRight,
+  custom,
+  customBgImage,
+  customFontFamily,
+  includeBars,
+  children,
+}) {
   const { profile } = stats.activity_stats;
   const displayName = custom.customName.trim() || profile.display_name;
   const displayHandle = (custom.customHandle.trim() || profile.handle).replace(/^@/, '');
   const tfLabel = custom.customTimeframe.trim() || stats.timeframe_label || 'All-Time';
   const footerText = custom.customFooter.trim() || footerRight;
-  const customVars = buildCustomVars(custom);
+  const customVars = buildCustomVars(custom, templateId, customFontFamily);
+  const isLight = TEMPLATES.find((t) => t.id === templateId)?.isLight;
 
   return (
     <div className={`story-canvas theme-${templateId}`} style={customVars}>
-      <SlideBackdrop templateId={templateId} slideIndex={slideIndex} custom={custom} />
+      <SlideBackdrop
+        templateId={templateId}
+        slideIndex={slideIndex}
+        custom={custom}
+        customBgImage={customBgImage}
+      />
       {includeBars && (
         <div
           style={{
@@ -167,12 +244,8 @@ function Frame({ templateId, slideIndex, stats, footerRight, custom, includeBars
                 borderRadius: 999,
                 background:
                   idx <= slideIndex
-                    ? templateId === 'editorial' || templateId === 'mono'
-                      ? '#111111'
-                      : '#ffffff'
-                    : templateId === 'editorial' || templateId === 'mono'
-                      ? 'rgba(17,17,17,0.18)'
-                      : 'rgba(255,255,255,0.28)',
+                    ? isLight ? '#111111' : '#ffffff'
+                    : isLight ? 'rgba(17,17,17,0.18)' : 'rgba(255,255,255,0.28)',
               }}
             />
           ))}
@@ -208,7 +281,8 @@ function Frame({ templateId, slideIndex, stats, footerRight, custom, includeBars
   );
 }
 
-function Slide1Cover({ templateId, stats, custom, includeBars }) {
+function Slide1Cover(props) {
+  const { stats, custom } = props;
   const { totals, timing, shares } = stats.dm_stats;
   const { profile, engagement } = stats.activity_stats;
   const { archetype } = stats;
@@ -216,11 +290,11 @@ function Slide1Cover({ templateId, stats, custom, includeBars }) {
   const badgeText = custom.customVibeBadge.trim() || archetype.vibe_badge;
 
   return (
-    <Frame templateId={templateId} slideIndex={0} stats={stats} custom={custom} includeBars={includeBars} footerRight="Slide 1 of 6">
+    <Frame {...props} slideIndex={0} footerRight="Slide 1 of 6">
       <div className="slide-stack-lg">
         <section className="s-card-strong cover-card">
           <div className="vibe-badge">{badgeText}</div>
-          <h1 className="cover-title">
+          <h1 className="cover-title s-dynamic-head">
             {displayName}
             <br />
             Wrapped
@@ -268,7 +342,8 @@ function Slide1Cover({ templateId, stats, custom, includeBars }) {
   );
 }
 
-function Slide2InnerCircle({ templateId, stats, custom, includeBars }) {
+function Slide2InnerCircle(props) {
+  const { stats } = props;
   const { top_chats, totals, timing } = stats.dm_stats;
   const top1 = top_chats[0];
   const nextFive = top_chats.slice(1, 6);
@@ -279,21 +354,14 @@ function Slide2InnerCircle({ templateId, stats, custom, includeBars }) {
       : '0';
 
   return (
-    <Frame
-      templateId={templateId}
-      slideIndex={1}
-      stats={stats}
-      custom={custom}
-      includeBars={includeBars}
-      footerRight={`Peak Hour: ${timing.peak_hour_label}`}
-    >
+    <Frame {...props} slideIndex={1} footerRight={`Peak Hour: ${timing.peak_hour_label}`}>
       <div className="slide-stack-md">
         <div>
-          <h2 className="s-heading">Your Inner Circle</h2>
+          <h2 className="s-heading s-dynamic-head">Your Inner Circle</h2>
           <p className="s-subheading">Top chats across {fmtNum(totals.total_messages)} messages</p>
         </div>
 
-        {top1 && (
+        {top1 ? (
           <section className="s-card-strong spotlight-card">
             <div className="row-between">
               <span className="crown-badge">#1 Most Active</span>
@@ -311,6 +379,10 @@ function Slide2InnerCircle({ templateId, stats, custom, includeBars }) {
               <span>{fmtNum(top1.sent)} sent / {fmtNum(top1.received)} received</span>
               <span>{fmtNum(top1.reels_shared)} Reels / {top1.longest_streak.days}d streak</span>
             </div>
+          </section>
+        ) : (
+          <section className="s-card-strong spotlight-card">
+            <p className="roast-line">No chats match your current filter or timeframe.</p>
           </section>
         )}
 
@@ -347,7 +419,8 @@ function Slide2InnerCircle({ templateId, stats, custom, includeBars }) {
   );
 }
 
-function Slide3ReelsActivity({ templateId, stats, custom, includeBars }) {
+function Slide3ReelsActivity(props) {
+  const { stats } = props;
   const { shares, top_reels_chats } = stats.dm_stats;
   const { engagement } = stats.activity_stats;
   const sentRatio = shares.reels_total
@@ -367,11 +440,8 @@ function Slide3ReelsActivity({ templateId, stats, custom, includeBars }) {
 
   return (
     <Frame
-      templateId={templateId}
+      {...props}
       slideIndex={2}
-      stats={stats}
-      custom={custom}
-      includeBars={includeBars}
       footerRight={
         engagement.busiest_like_month?.month
           ? `Peak Like Month: ${fmtMonth(engagement.busiest_like_month.month)}`
@@ -380,7 +450,7 @@ function Slide3ReelsActivity({ templateId, stats, custom, includeBars }) {
     >
       <div className="slide-stack-md">
         <div>
-          <h2 className="s-heading">Reels & Activity</h2>
+          <h2 className="s-heading s-dynamic-head">Reels & Activity</h2>
           <p className="s-subheading">You sent {sentRatio}% of all Reels shared in your DMs</p>
         </div>
 
@@ -426,7 +496,8 @@ function Slide3ReelsActivity({ templateId, stats, custom, includeBars }) {
   );
 }
 
-function Slide4Topics({ templateId, stats, custom, includeBars }) {
+function Slide4Topics(props) {
+  const { stats } = props;
   const { engagement, topics_and_interests } = stats.activity_stats;
   const { shares } = stats.dm_stats;
   const tags = engagement.top_niche_hashtags.slice(0, 10);
@@ -435,10 +506,10 @@ function Slide4Topics({ templateId, stats, custom, includeBars }) {
   const cats = (topics_and_interests.ad_targeting_categories || []).slice(0, 8);
 
   return (
-    <Frame templateId={templateId} slideIndex={3} stats={stats} custom={custom} includeBars={includeBars} footerRight="Likes, Shares & Ad Signals">
+    <Frame {...props} slideIndex={3} footerRight="Likes, Shares & Ad Signals">
       <div className="slide-stack-md">
         <div>
-          <h2 className="s-heading">What Kept You Scrolling</h2>
+          <h2 className="s-heading s-dynamic-head">What Kept You Scrolling</h2>
           <p className="s-subheading">Top liked themes, creators, and ad profile categories</p>
         </div>
 
@@ -509,17 +580,18 @@ function Slide4Topics({ templateId, stats, custom, includeBars }) {
   );
 }
 
-function Slide5Habits({ templateId, stats, custom, includeBars }) {
+function Slide5Habits(props) {
+  const { stats } = props;
   const { timing, totals, emojis } = stats.dm_stats;
   const maxHr = Math.max(...timing.hourly_distribution, 1);
   const topReactions = emojis.top_reaction_emojis_all.slice(0, 6);
   const topTexts = emojis.top_text_emojis_by_self.slice(0, 6);
 
   return (
-    <Frame templateId={templateId} slideIndex={4} stats={stats} custom={custom} includeBars={includeBars} footerRight={`Peak Day: ${timing.peak_day_of_week}`}>
+    <Frame {...props} slideIndex={4} footerRight={`Peak Day: ${timing.peak_day_of_week}`}>
       <div className="slide-stack-md">
         <div>
-          <h2 className="s-heading">Late Nights & Emojis</h2>
+          <h2 className="s-heading s-dynamic-head">Late Nights & Emojis</h2>
           <p className="s-subheading">
             {timing.time_of_day_buckets.night_owl_21_04_pct}% of DMs happened between 9 PM and 5 AM
           </p>
@@ -598,13 +670,16 @@ function Slide5Habits({ templateId, stats, custom, includeBars }) {
   );
 }
 
-function Slide6Archetype({ templateId, stats, custom, includeBars }) {
+function Slide6Archetype(props) {
+  const { stats, custom } = props;
   const { archetype, dm_stats, activity_stats } = stats;
   const { totals, shares, timing } = dm_stats;
   const { engagement } = activity_stats;
   const maxDayLabel = fmtDateShort(timing.busiest_day.date) || 'Max';
   const badgeText = custom.customVibeBadge.trim() || archetype.vibe_badge;
   const titleText = custom.customArchetypeTitle.trim() || archetype.title;
+  const line1 = custom.customRoast1.trim() || archetype.summary_lines[0];
+  const line2 = custom.customRoast2.trim() || archetype.summary_lines[1];
 
   const recap = [
     { val: fmtNum(totals.total_messages), lbl: 'Social DMs' },
@@ -616,15 +691,14 @@ function Slide6Archetype({ templateId, stats, custom, includeBars }) {
   ];
 
   return (
-    <Frame templateId={templateId} slideIndex={5} stats={stats} custom={custom} includeBars={includeBars} footerRight="At a Glance">
+    <Frame {...props} slideIndex={5} footerRight="At a Glance">
       <div className="slide-stack-lg">
         <section className="s-card-strong archetype-card">
           <div className="vibe-badge">{badgeText}</div>
-          <h2 className="archetype-heading">{titleText}</h2>
+          <h2 className="archetype-heading s-dynamic-head">{titleText}</h2>
           <div className="slide-stack-sm">
-            {archetype.summary_lines.map((line, i) => (
-              <p key={i} className="roast-line">{line}</p>
-            ))}
+            {line1 && <p className="roast-line">{line1}</p>}
+            {line2 && <p className="roast-line">{line2}</p>}
           </div>
         </section>
 
@@ -647,6 +721,21 @@ function Slide6Archetype({ templateId, stats, custom, includeBars }) {
             {fmtNum(dm_stats.emojis.top_text_emojis_by_self[0]?.count || 0)})
           </span>
         </div>
+
+        {/* Non-removable subtle brand watermark on the final shareable slide */}
+        <div
+          style={{
+            textAlign: 'center',
+            fontSize: 22,
+            fontWeight: 600,
+            letterSpacing: '0.01em',
+            opacity: 0.72,
+            color: 'var(--s-text)',
+            marginTop: -8,
+          }}
+        >
+          Get yours at instawrap.axistiers.in
+        </div>
       </div>
     </Frame>
   );
@@ -658,22 +747,32 @@ export function StorySlide({
   stats,
   customization,
   includeProgressBars = false,
+  customBgImage = '',
+  customFontFamily = '',
 }) {
   const custom = { ...DEFAULT_CUSTOMIZATION, ...(customization || {}) };
+  const shared = {
+    templateId,
+    stats,
+    custom,
+    includeBars: includeProgressBars,
+    customBgImage,
+    customFontFamily,
+  };
   switch (slideIndex) {
     case 0:
-      return <Slide1Cover templateId={templateId} stats={stats} custom={custom} includeBars={includeProgressBars} />;
+      return <Slide1Cover {...shared} />;
     case 1:
-      return <Slide2InnerCircle templateId={templateId} stats={stats} custom={custom} includeBars={includeProgressBars} />;
+      return <Slide2InnerCircle {...shared} />;
     case 2:
-      return <Slide3ReelsActivity templateId={templateId} stats={stats} custom={custom} includeBars={includeProgressBars} />;
+      return <Slide3ReelsActivity {...shared} />;
     case 3:
-      return <Slide4Topics templateId={templateId} stats={stats} custom={custom} includeBars={includeProgressBars} />;
+      return <Slide4Topics {...shared} />;
     case 4:
-      return <Slide5Habits templateId={templateId} stats={stats} custom={custom} includeBars={includeProgressBars} />;
+      return <Slide5Habits {...shared} />;
     case 5:
-      return <Slide6Archetype templateId={templateId} stats={stats} custom={custom} includeBars={includeProgressBars} />;
+      return <Slide6Archetype {...shared} />;
     default:
-      return <Slide1Cover templateId={templateId} stats={stats} custom={custom} includeBars={includeProgressBars} />;
+      return <Slide1Cover {...shared} />;
   }
 }

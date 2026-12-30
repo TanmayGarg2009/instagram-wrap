@@ -1626,3 +1626,307 @@ body {
   padding-top: 14px;
   border-top: 1px solid rgba(255, 255, 255, 0.1);
 }
+
+/* ---------- THEME 6: MIDNIGHT EMERALD ---------- */
+.theme-emerald {
+  background: linear-gradient(165deg, #02140f 0%, #052e25 55%, #042f2e 100%);
+  --s-display-font: 'Space Grotesk', 'Noto Sans Devanagari', sans-serif;
+  --s-text: #ecfdf5;
+  --s-muted: rgba(209, 250, 229, 0.74);
+  --s-accent: #10b981;
+  --s-card-bg: rgba(16, 185, 129, 0.1);
+  --s-card-strong-bg: rgba(6, 78, 59, 0.42);
+  --s-chip-bg: rgba(16, 185, 129, 0.12);
+  --s-border: 1.5px solid rgba(52, 211, 153, 0.25);
+  --s-border-strong: 1.5px solid rgba(52, 211, 153, 0.42);
+  --s-shadow: 0 22px 54px rgba(0, 12, 8, 0.46);
+  --s-shadow-strong: inset 0 1px 0 rgba(167, 243, 208, 0.3), 0 30px 72px rgba(0, 12, 8, 0.56);
+  --s-blur: blur(28px) saturate(150%);
+  --s-badge-bg: linear-gradient(135deg, #10b981, #0d9488);
+  --s-badge-border: 1px solid rgba(167, 243, 208, 0.45);
+  --s-badge-text: #022c22;
+  --s-track-bg: rgba(255, 255, 255, 0.12);
+  --s-bar-1: linear-gradient(90deg, #34d399, #10b981);
+  --s-bar-2: linear-gradient(90deg, #2dd4bf, #38bdf8);
+  --s-bar-idle: rgba(167, 243, 208, 0.22);
+  --s-bar-peak: linear-gradient(180deg, #a7f3d0, #10b981);
+  --s-divider: rgba(52, 211, 153, 0.18);
+}
+
+/* ---------- THEME 7: SAKURA DREAM ---------- */
+.theme-sakura {
+  background: linear-gradient(160deg, #241029 0%, #4d173c 52%, #2e1538 100%);
+  --s-display-font: 'Playfair Display', 'Noto Sans Devanagari', Georgia, serif;
+  --s-text: #fdf2f8;
+  --s-muted: rgba(252, 231, 243, 0.78);
+  --s-accent: #f472b6;
+  --s-card-bg: rgba(255, 228, 242, 0.11);
+  --s-card-strong-bg: rgba(255, 228, 242, 0.17);
+  --s-chip-bg: rgba(244, 114, 182, 0.16);
+  --s-border: 1.5px solid rgba(251, 207, 232, 0.3);
+  --s-border-strong: 1.5px solid rgba(249, 168, 212, 0.45);
+  --s-shadow: 0 22px 54px rgba(32, 6, 28, 0.42);
+  --s-shadow-strong: inset 0 1px 0 rgba(255, 255, 255, 0.38), 0 32px 72px rgba(32, 6, 28, 0.5);
+  --s-blur: blur(30px) saturate(160%);
+  --s-badge-bg: linear-gradient(135deg, #f472b6, #c084fc);
+  --s-badge-border: 1px solid rgba(255, 255, 255, 0.38);
+  --s-badge-text: #ffffff;
+  --s-track-bg: rgba(255, 255, 255, 0.14);
+  --s-bar-1: linear-gradient(90deg, #f9a8d4, #f472b6);
+  --s-bar-2: linear-gradient(90deg, #c084fc, #a78bfa);
+  --s-bar-idle: rgba(252, 231, 243, 0.25);
+  --s-bar-peak: linear-gradient(180deg, #fce7f3, #f472b6);
+  --s-divider: rgba(251, 207, 232, 0.18);
+}
+
+/* ---------- THEME 8: RETRO VAPORWAVE ---------- */
+.theme-vaporwave {
+  background: linear-gradient(180deg, #0d0221 0%, #240b4c 58%, #4d0a52 100%);
+  --s-display-font: 'Syne', 'Noto Sans Devanagari', sans-serif;
+  --s-text: #f5f3ff;
+  --s-muted: rgba(233, 213, 255, 0.78);
+  --s-accent: #ff2e97;
+  --s-card-bg: rgba(15, 5, 36, 0.58);
+  --s-card-strong-bg: rgba(25, 6, 54, 0.72);
+  --s-chip-bg: rgba(0, 245, 255, 0.1);
+  --s-border: 1.5px solid rgba(0, 245, 255, 0.32);
+  --s-border-strong: 2px solid #ff2e97;
+  --s-shadow: 0 0 24px rgba(0, 245, 255, 0.14);
+  --s-shadow-strong: 8px 8px 0 rgba(0, 245, 255, 0.35);
+  --s-blur: blur(22px) saturate(160%);
+  --s-radius: 16px;
+  --s-radius-lg: 20px;
+  --s-badge-bg: linear-gradient(90deg, #ff2e97, #7a04eb);
+  --s-badge-border: 1px solid #00f5ff;
+  --s-badge-text: #ffffff;
+  --s-track-bg: rgba(255, 255, 255, 0.14);
+  --s-bar-1: linear-gradient(90deg, #ff2e97, #f97316);
+  --s-bar-2: linear-gradient(90deg, #00f5ff, #7a04eb);
+  --s-bar-idle: rgba(233, 213, 255, 0.25);
+  --s-bar-peak: linear-gradient(180deg, #00f5ff, #ff2e97);
+  --s-divider: rgba(0, 245, 255, 0.2);
+}
+.vaporwave-horizon {
+  position: absolute;
+  inset: auto 0 0 0;
+  height: 520px;
+  background-image:
+    linear-gradient(rgba(0, 245, 255, 0.24) 2px, transparent 2px),
+    linear-gradient(90deg, rgba(255, 46, 151, 0.24) 2px, transparent 2px);
+  background-size: 64px 48px;
+  transform: perspective(360px) rotateX(62deg);
+  transform-origin: bottom center;
+  opacity: 0.55;
+}
+
+/* ---------- THEME 9: SOLAR AMBER ---------- */
+.theme-amber {
+  background: linear-gradient(160deg, #140c04 0%, #2d1706 55%, #1c0f06 100%);
+  --s-display-font: 'Outfit', 'Noto Sans Devanagari', sans-serif;
+  --s-text: #fffbeb;
+  --s-muted: rgba(254, 243, 199, 0.76);
+  --s-accent: #f59e0b;
+  --s-card-bg: rgba(245, 158, 11, 0.09);
+  --s-card-strong-bg: rgba(120, 53, 15, 0.36);
+  --s-chip-bg: rgba(245, 158, 11, 0.14);
+  --s-border: 1.5px solid rgba(251, 191, 36, 0.26);
+  --s-border-strong: 1.5px solid rgba(251, 191, 36, 0.44);
+  --s-shadow: 0 22px 54px rgba(15, 7, 2, 0.48);
+  --s-shadow-strong: inset 0 1px 0 rgba(254, 240, 138, 0.3), 0 32px 72px rgba(15, 7, 2, 0.56);
+  --s-blur: blur(28px) saturate(155%);
+  --s-badge-bg: linear-gradient(135deg, #f59e0b, #ea580c);
+  --s-badge-border: 1px solid rgba(254, 240, 138, 0.45);
+  --s-badge-text: #1c0f06;
+  --s-track-bg: rgba(255, 255, 255, 0.12);
+  --s-bar-1: linear-gradient(90deg, #fbbf24, #f59e0b);
+  --s-bar-2: linear-gradient(90deg, #fb923c, #ef4444);
+  --s-bar-idle: rgba(254, 243, 199, 0.22);
+  --s-bar-peak: linear-gradient(180deg, #fef08a, #f97316);
+  --s-divider: rgba(251, 191, 36, 0.18);
+}
+
+/* ---------- THEME 10: OCEANIC FROST ---------- */
+.theme-oceanic {
+  background: linear-gradient(165deg, #020c1b 0%, #0a2540 52%, #083344 100%);
+  --s-display-font: 'Bricolage Grotesque', 'Noto Sans Devanagari', sans-serif;
+  --s-text: #f0f9ff;
+  --s-muted: rgba(224, 242, 254, 0.78);
+  --s-accent: #38bdf8;
+  --s-card-bg: rgba(186, 230, 253, 0.1);
+  --s-card-strong-bg: rgba(186, 230, 253, 0.16);
+  --s-chip-bg: rgba(56, 189, 248, 0.14);
+  --s-border: 1.5px solid rgba(125, 211, 252, 0.3);
+  --s-border-strong: 1.5px solid rgba(186, 230, 253, 0.48);
+  --s-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.32), 0 24px 54px rgba(1, 8, 22, 0.48);
+  --s-shadow-strong: inset 0 1.5px 0 rgba(255, 255, 255, 0.44), 0 32px 72px rgba(1, 8, 22, 0.56);
+  --s-blur: blur(32px) saturate(175%);
+  --s-badge-bg: linear-gradient(135deg, #38bdf8, #6366f1);
+  --s-badge-border: 1px solid rgba(255, 255, 255, 0.38);
+  --s-badge-text: #020c1b;
+  --s-track-bg: rgba(255, 255, 255, 0.14);
+  --s-bar-1: linear-gradient(90deg, #7dd3fc, #38bdf8);
+  --s-bar-2: linear-gradient(90deg, #818cf8, #6366f1);
+  --s-bar-idle: rgba(186, 230, 253, 0.24);
+  --s-bar-peak: linear-gradient(180deg, #e0f2fe, #38bdf8);
+  --s-divider: rgba(125, 211, 252, 0.2);
+}
+
+/* Custom Slide FX & Heading Overrides */
+.s-dynamic-head {
+  text-transform: var(--s-heading-transform, none);
+  zoom: var(--s-heading-scale, 1);
+}
+
+.custom-bg-photo {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.custom-bg-dim {
+  position: absolute;
+  inset: 0;
+  background: #05070e;
+}
+
+.fx-grain {
+  position: absolute;
+  inset: 0;
+  opacity: 0.11;
+  background-image: radial-gradient(rgba(255, 255, 255, 0.55) 1px, transparent 0);
+  background-size: 6px 6px;
+  mix-blend-mode: overlay;
+  pointer-events: none;
+}
+
+.fx-vignette {
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(circle at 50% 45%, transparent 48%, rgba(0, 0, 0, 0.65) 100%);
+  pointer-events: none;
+}
+
+/* 4-tab Studio Header + Persistence Badge + Upload Buttons */
+.studio-tabs-4 {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 5px;
+  padding: 5px;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+}
+
+.saved-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 11px;
+  border-radius: 999px;
+  background: rgba(16, 185, 129, 0.14);
+  border: 1px solid rgba(16, 185, 129, 0.35);
+  color: #a7f3d0;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.upload-mini-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.upload-mini-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  border: 1px dashed rgba(255, 255, 255, 0.28);
+  background: rgba(255, 255, 255, 0.05);
+  color: #fff;
+  font-family: var(--font-body);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.upload-mini-btn:hover {
+  border-color: var(--site-accent);
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.studio-textarea {
+  width: 100%;
+  min-height: 62px;
+  resize: vertical;
+  padding: 9px 12px;
+  border-radius: 11px;
+  border: 1px solid var(--site-border);
+  background: rgba(12, 15, 28, 0.85);
+  color: #fff;
+  font-family: var(--font-body);
+  font-size: 12px;
+  line-height: 1.45;
+  outline: none;
+}
+
+.studio-textarea:focus {
+  border-color: var(--site-accent);
+}
+
+.segmented-row-3 {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+}
+
+/* Privacy Section */
+.privacy-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.privacy-card {
+  padding: 24px;
+  border-radius: 22px;
+  background: var(--site-surface);
+  border: 1px solid var(--site-border);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.privacy-card svg {
+  color: var(--site-accent-2);
+}
+
+.privacy-card h3 {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 18px;
+  font-weight: 700;
+}
+
+.privacy-card p {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.58;
+  color: var(--site-muted);
+}
+
+@media (max-width: 1024px) {
+  .privacy-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 640px) {
+  .privacy-grid {
+    grid-template-columns: 1fr;
+  }
+}

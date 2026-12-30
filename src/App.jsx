@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { domToJpeg, domToPng } from 'modern-screenshot';
 import {
   Check,
@@ -7,15 +7,19 @@ import {
   Download,
   FileArchive,
   Grid,
+  Image as ImageIcon,
   Layers,
   Lock,
   Palette,
   RotateCcw,
+  Save,
   Search,
   ShieldCheck,
+  Shuffle,
   SlidersHorizontal,
   Smartphone,
   Sparkles,
+  Trash2,
   Type,
   Upload,
   X,
@@ -30,11 +34,21 @@ import {
 import { SAMPLE_WRAP } from './data/sampleWrap';
 import { EXPORT_STEPS } from './data/exportSteps';
 import { computeStatsFromParsed, readInstagramZip } from './lib/parseInstagramZip';
+import {
+  clearPrefsLocal,
+  deserializeParsedFromStorage,
+  idbClearAll,
+  idbDelete,
+  idbGet,
+  idbSet,
+  loadPrefsLocal,
+  savePrefsLocal,
+  serializeParsedForStorage,
+} from './lib/localStore';
 import { StorySlide } from './components/StorySlide';
 
 const SLIDE_W = 1080;
 const SLIDE_H = 1920;
-const DRIVE_UPLOAD_URL = import.meta.env.VITE_DRIVE_UPLOAD_URL || '';
 
 const nextFrame = () =>
   new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
@@ -48,12 +62,22 @@ function triggerDownload(dataUrl, filename) {
   document.body.removeChild(a);
 }
 
+async function registerCustomFont(buffer, name) {
+  const safeFamily = `UserFont_${name.replace(/[^a-zA-Z0-9]/g, '').slice(0, 20) || 'Custom'}`;
+  const fontFace = new FontFace(safeFamily, buffer);
+  await fontFace.load();
+  document.fonts.add(fontFace);
+  return safeFamily;
+}
+
 function StoryPreviewBox({
   templateId,
   activeSlide,
   setActiveSlide,
   stats,
   customization,
+  customBgImage,
+  customFontFamily,
   maxHeight = 560,
 }) {
   const isLight = TEMPLATES.find((t) => t.id === templateId)?.isLight;
@@ -88,6 +112,8 @@ function StoryPreviewBox({
             slideIndex={activeSlide}
             stats={stats}
             customization={customization}
+            customBgImage={customBgImage}
+            customFontFamily={customFontFamily}
             includeProgressBars={false}
           />
         </div>
@@ -115,25 +141,34 @@ function StoryPreviewBox({
 }
 
 export default function App() {
-  const [templateId, setTemplateId] = useState('glass');
-  const [activeSlide, setActiveSlide] = useState(0);
+  // Hydrate instant UI prefs synchronously from localStorage
+  const initialPrefs = useMemo(() => loadPrefsLocal(), []);
+
+  const [templateId, setTemplateId] = useState(initialPrefs?.templateId || 'glass');
+  const [activeSlide, setActiveSlide] = useState(initialPrefs?.activeSlide ?? 0);
   const [guideStep, setGuideStep] = useState(0);
   const [showAllSteps, setShowAllSteps] = useState(false);
 
   const [rawParsed, setRawParsed] = useState(null);
-  const [timeframe, setTimeframe] = useState('alltime');
-  const [excludedFolders, setExcludedFolders] = useState([]);
+  const [timeframe, setTimeframe] = useState(initialPrefs?.timeframe || 'alltime');
+  const [excludedFolders, setExcludedFolders] = useState(initialPrefs?.excludedFolders || []);
   const [chatSearch, setChatSearch] = useState('');
 
-  const [studioTab, setStudioTab] = useState('style'); // 'style' | 'data' | 'text'
-  const [custom, setCustom] = useState(DEFAULT_CUSTOMIZATION);
+  const [studioTab, setStudioTab] = useState('themes'); // 'themes' | 'design' | 'chats' | 'text'
+  const [custom, setCustom] = useState(() => ({
+    ...DEFAULT_CUSTOMIZATION,
+    ...(initialPrefs?.custom || {}),
+  }));
+
+  const [customBgImage, setCustomBgImage] = useState('');
+  const [customFontFamily, setCustomFontFamily] = useState('');
+  const [customFontName, setCustomFontName] = useState('');
+  const [restoredNote, setRestoredNote] = useState('');
 
   const [isDragging, setIsDragging] = useState(false);
   const [parseProgress, setParseProgress] = useState(0);
   const [parseLabel, setParseLabel] = useState('');
   const [parseError, setParseError] = useState('');
-  const [driveOptIn, setDriveOptIn] = useState(false);
-  const [driveStatus, setDriveStatus] = useState('');
 
   const [exportSlideIndex, setExportSlideIndex] = useState(0);
   const [exportStatus, setExportStatus] = useState('');
@@ -142,10 +177,67 @@ export default function App() {
   const [isOffline, setIsOffline] = useState(() => !navigator.onLine);
 
   const fileInputRef = useRef(null);
+  const fontInputRef = useRef(null);
+  const bgInputRef = useRef(null);
   const exportStageRef = useRef(null);
   const studioRef = useRef(null);
 
   const updateCustom = (patch) => setCustom((prev) => ({ ...prev, ...patch }));
+
+  // Persist instant UI settings to localStorage whenever they change
+  useEffect(() => {
+    savePrefsLocal({
+      templateId,
+      activeSlide,
+      timeframe,
+      excludedFolders,
+      custom,
+    });
+  }, [templateId, activeSlide, timeframe, excludedFolders, custom]);
+
+  // Restore heavy data (parsed Instagram export, custom font, background photo) from IndexedDB on load
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      const [storedParsed, storedBg, storedFont] = await Promise.all([
+        idbGet('parsed_instagram_data'),
+        idbGet('custom_bg_image'),
+        idbGet('custom_font_data'),
+      ]);
+      if (!active) return;
+
+      const restoredPieces = [];
+      if (storedParsed) {
+        const hydrated = deserializeParsedFromStorage(storedParsed);
+        if (hydrated) {
+          setRawParsed(hydrated);
+          restoredPieces.push('your export');
+        }
+      }
+      if (storedBg) {
+        setCustomBgImage(storedBg);
+        restoredPieces.push('background');
+      }
+      if (storedFont?.buffer && storedFont?.name) {
+        try {
+          const fam = await registerCustomFont(storedFont.buffer.slice(0), storedFont.name);
+          if (active) {
+            setCustomFontFamily(fam);
+            setCustomFontName(storedFont.name);
+            restoredPieces.push('custom font');
+          }
+        } catch {
+          // ignore broken saved font
+        }
+      }
+      if (restoredPieces.length > 0 && active) {
+        setRestoredNote(`Restored ${restoredPieces.join(', ')} from browser storage`);
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const activeStats = useMemo(() => {
     if (!rawParsed) return SAMPLE_WRAP;
@@ -198,27 +290,79 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
 
-  const maybeUploadToDrive = useCallback(async (computedStats) => {
-    if (!DRIVE_UPLOAD_URL || !driveOptIn) return;
-    setDriveStatus('Saving summary copy to Google Drive...');
+  const handleRandomize = () => {
+    const randTpl = TEMPLATES[Math.floor(Math.random() * TEMPLATES.length)];
+    const randPal = COLOR_PRESETS[Math.floor(Math.random() * COLOR_PRESETS.length)];
+    const nonCustomFonts = FONT_OPTIONS.filter((f) => f.id !== 'template');
+    const randFont = nonCustomFonts[Math.floor(Math.random() * nonCustomFonts.length)];
+    setTemplateId(randTpl.id);
+    updateCustom({
+      accentColor: randPal.accent,
+      accent2Color: randPal.accent2,
+      bgColor: '',
+      bgMode: 'template',
+      fontId: randFont.id,
+      radius: [6, 16, 28, 36, 44][Math.floor(Math.random() * 5)],
+      showGrain: Math.random() > 0.5,
+      showVignette: Math.random() > 0.5,
+    });
+  };
+
+  const handleCustomFontUpload = async (file) => {
+    if (!file) return;
     try {
-      const res = await fetch(DRIVE_UPLOAD_URL, {
-        method: 'POST',
-        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-        body: JSON.stringify({
-          created_at: new Date().toISOString(),
-          handle: computedStats.activity_stats.profile.handle,
-          stats: computedStats,
-        }),
-      });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const data = await res.json().catch(() => ({ ok: true }));
-      if (data.ok === false) throw new Error(data.error || 'Apps Script error');
-      setDriveStatus('Saved summary backup to Google Drive.');
-    } catch (err) {
-      setDriveStatus(`Drive backup skipped: ${err.message}`);
+      const buf = await file.arrayBuffer();
+      const fam = await registerCustomFont(buf.slice(0), file.name);
+      setCustomFontFamily(fam);
+      setCustomFontName(file.name);
+      updateCustom({ fontId: 'custom' });
+      await idbSet('custom_font_data', { name: file.name, buffer: buf });
+      setRestoredNote(`Saved custom font "${file.name}" locally`);
+    } catch {
+      setExportStatus('Could not load that font file. Try a valid .ttf, .otf, .woff, or .woff2.');
     }
-  }, [driveOptIn]);
+  };
+
+  const handleBgImageUpload = (file) => {
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = async () => {
+      const dataUrl = String(reader.result || '');
+      setCustomBgImage(dataUrl);
+      await idbSet('custom_bg_image', dataUrl);
+      setRestoredNote('Saved custom background locally');
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handleRemoveBgImage = async () => {
+    setCustomBgImage('');
+    await idbDelete('custom_bg_image');
+  };
+
+  const handleRemoveCustomFont = async () => {
+    setCustomFontFamily('');
+    setCustomFontName('');
+    if (custom.fontId === 'custom') updateCustom({ fontId: 'template' });
+    if (custom.bodyFontId === 'custom') updateCustom({ bodyFontId: 'template' });
+    await idbDelete('custom_font_data');
+  };
+
+  const handleClearAllSaved = async () => {
+    await idbClearAll();
+    clearPrefsLocal();
+    setRawParsed(null);
+    setTemplateId('glass');
+    setCustom(DEFAULT_CUSTOMIZATION);
+    setExcludedFolders([]);
+    setTimeframe('alltime');
+    setCustomBgImage('');
+    setCustomFontFamily('');
+    setCustomFontName('');
+    setParseProgress(0);
+    setParseLabel('');
+    setRestoredNote('Cleared all locally saved data.');
+  };
 
   const handleFiles = async (files) => {
     if (!files || files.length === 0) return;
@@ -228,11 +372,10 @@ export default function App() {
       return;
     }
     setParseError('');
-    setDriveStatus('');
     setParseProgress(4);
     setParseLabel('Opening ZIP archive...');
     try {
-      const { rawParsed: parsed, stats } = await readInstagramZip(zips, (pct, msg) => {
+      const { rawParsed: parsed } = await readInstagramZip(zips, (pct, msg) => {
         setParseProgress(pct);
         setParseLabel(msg);
       });
@@ -241,8 +384,9 @@ export default function App() {
       setExcludedFolders([]);
       setChatSearch('');
       setActiveSlide(0);
-      setStudioTab('data');
-      await maybeUploadToDrive(stats);
+      setStudioTab('chats');
+      const ok = await idbSet('parsed_instagram_data', serializeParsedForStorage(parsed));
+      setRestoredNote(ok ? 'Saved locally in browser (survives reloads)' : 'Loaded in memory');
       setTimeout(() => {
         studioRef.current?.scrollIntoView({ behavior: 'smooth' });
       }, 250);
@@ -271,10 +415,11 @@ export default function App() {
     await nextFrame();
     const node = exportStageRef.current?.firstElementChild;
     if (!node) throw new Error('Export stage unavailable');
+    const scale = custom.exportScale === 2 ? 2 : 1;
     const opts = {
       width: SLIDE_W,
       height: SLIDE_H,
-      scale: 1,
+      scale,
       style: { opacity: '1' },
     };
     if (custom.exportFormat === 'jpeg') {
@@ -286,13 +431,14 @@ export default function App() {
   const handleDownloadCurrent = async () => {
     if (isExporting) return;
     const ext = custom.exportFormat === 'jpeg' ? 'jpg' : 'png';
+    const resLabel = custom.exportScale === 2 ? '2160×3840' : '1080×1920';
     setIsExporting(true);
-    setExportStatus(`Rendering Slide ${activeSlide + 1} at 1080×1920 ${ext.toUpperCase()}...`);
+    setExportStatus(`Rendering Slide ${activeSlide + 1} at ${resLabel} ${ext.toUpperCase()}...`);
     try {
       const url = await renderSlideToImage(activeSlide);
       const handle = (custom.customHandle.trim() || activeStats.activity_stats.profile.handle || 'wrapped').replace(/^@/, '');
       triggerDownload(url, `${handle}_${templateId}_slide_${activeSlide + 1}.${ext}`);
-      setExportStatus(`Saved Slide ${activeSlide + 1} (${templateId}) as 1080×1920 ${ext.toUpperCase()}.`);
+      setExportStatus(`Saved Slide ${activeSlide + 1} (${templateId}) as ${resLabel} ${ext.toUpperCase()}.`);
     } catch (err) {
       setExportStatus(`Export failed: ${err.message}`);
     } finally {
@@ -303,16 +449,17 @@ export default function App() {
   const handleDownloadAll = async () => {
     if (isExporting) return;
     const ext = custom.exportFormat === 'jpeg' ? 'jpg' : 'png';
+    const resLabel = custom.exportScale === 2 ? '2160×3840' : '1080×1920';
     setIsExporting(true);
     const handle = (custom.customHandle.trim() || activeStats.activity_stats.profile.handle || 'wrapped').replace(/^@/, '');
     try {
       for (let i = 0; i < SLIDE_META.length; i += 1) {
-        setExportStatus(`Exporting Slide ${i + 1} of 6...`);
+        setExportStatus(`Exporting Slide ${i + 1} of 6 (${resLabel})...`);
         const url = await renderSlideToImage(i);
         triggerDownload(url, `${handle}_${templateId}_slide_${i + 1}_${SLIDE_META[i].id}.${ext}`);
         await new Promise((r) => setTimeout(r, 260));
       }
-      setExportStatus(`Exported all 6 ${templateId} slides at 1080×1920 ${ext.toUpperCase()}.`);
+      setExportStatus(`Exported all 6 ${templateId} slides at ${resLabel} ${ext.toUpperCase()}.`);
     } catch (err) {
       setExportStatus(`Export failed: ${err.message}`);
     } finally {
@@ -324,6 +471,9 @@ export default function App() {
   const currentStep = EXPORT_STEPS[guideStep];
   const selectedTpl = TEMPLATES.find((t) => t.id === templateId) || TEMPLATES[0];
   const effectiveHandle = (custom.customHandle.trim() || activeStats.activity_stats.profile.handle).replace(/^@/, '');
+  const fontSelectOptions = customFontFamily
+    ? [...FONT_OPTIONS, { id: 'custom', label: `Custom: ${customFontName || 'Uploaded'}`, css: '' }]
+    : FONT_OPTIONS;
 
   return (
     <div className="app-root" data-template={templateId}>
@@ -334,12 +484,13 @@ export default function App() {
             <span>Unwrapped</span>
           </a>
           <nav className="nav-links">
-            <a href="#templates">Templates</a>
+            <a href="#templates">Themes</a>
             <a href="#how-to-export">How to Export</a>
             <a href="#upload">Upload ZIP</a>
             <a href="#studio">Studio</a>
+            <a href="#privacy">Privacy</a>
           </nav>
-          <a href="#upload" className="nav-cta">Upload .zip</a>
+          <a href="#studio" className="nav-cta">Open Studio</a>
         </div>
       </header>
 
@@ -350,28 +501,27 @@ export default function App() {
             <div>
               <div className="hero-pill">
                 <Sparkles size={14} />
-                <span>5 templates · 6 story slides · 1080×1920 PNG</span>
+                <span>10 themes · 12+ fonts · custom upload · works offline</span>
               </div>
               <h1 className="hero-title">Your Instagram export, turned into 6 shareable stories.</h1>
               <p className="hero-copy">
-                Pick a template, follow the blurred step-by-step guide to grab your JSON export from
-                Instagram, and drop the .zip here. Parsing happens right in your browser—no login, no
-                password, no media bloat.
+                Choose from 10 themes, upload your own font or background photo, customize every
+                color and slider, and auto-save everything locally so reloading never loses your work.
               </p>
               <div className="hero-btns">
                 <a href="#upload" className="btn btn-primary">
                   <Upload size={17} />
                   <span>Upload your .zip</span>
                 </a>
-                <a href="#how-to-export" className="btn btn-ghost">
-                  <Smartphone size={17} />
-                  <span>See 10-step guide</span>
+                <a href="#studio" className="btn btn-ghost">
+                  <Palette size={17} />
+                  <span>Customize in Studio</span>
                 </a>
               </div>
               <div className="trust-row">
                 <span className="trust-item">
                   <ShieldCheck size={16} />
-                  <span>Works 100% offline once loaded</span>
+                  <span>Auto-saved locally & offline</span>
                 </span>
                 <span className="trust-item">
                   <Lock size={16} />
@@ -406,23 +556,29 @@ export default function App() {
                 setActiveSlide={setActiveSlide}
                 stats={activeStats}
                 customization={custom}
+                customBgImage={customBgImage}
+                customFontFamily={customFontFamily}
                 maxHeight={560}
               />
             </div>
           </div>
         </section>
 
-        {/* TEMPLATES */}
+        {/* 10 THEMES GALLERY */}
         <section id="templates" className="section-block">
           <div className="container">
             <div className="section-head">
               <div>
-                <h2>Choose a pre-made template</h2>
+                <h2>10 pre-made themes</h2>
                 <p>
-                  Click any style to preview it live with placeholder stats—or instantly restyle your
-                  uploaded Instagram wrap.
+                  Click any theme to preview it instantly with placeholder stats—or restyle your
+                  uploaded Instagram wrap on the fly.
                 </p>
               </div>
+              <button type="button" className="btn btn-ghost" onClick={handleRandomize}>
+                <Shuffle size={16} />
+                <span>Surprise me</span>
+              </button>
             </div>
 
             <div className="templates-grid">
@@ -433,7 +589,10 @@ export default function App() {
                     key={tpl.id}
                     type="button"
                     className={`tpl-card ${selected ? 'is-selected' : ''}`}
-                    onClick={() => setTemplateId(tpl.id)}
+                    onClick={() => {
+                      setTemplateId(tpl.id);
+                      updateCustom({ bgMode: 'template', bgColor: '' });
+                    }}
                   >
                     <div className="tpl-swatch-box" style={{ background: tpl.previewBg }}>
                       <div className="tpl-swatch-dots">
@@ -554,8 +713,8 @@ export default function App() {
               <div>
                 <h2>Drop your export ZIP</h2>
                 <p>
-                  Uses streaming ZIP reading—only <code>.json</code> entries are inflated, so even
-                  200 MB–2 GB phone exports stay fast and skip all videos/photos.
+                  Streams only <code>.json</code> entries right in your browser (200 MB–2 GB phone
+                  exports stay smooth) and auto-saves your parsed data in IndexedDB so reloads never lose it.
                 </p>
               </div>
             </div>
@@ -574,8 +733,8 @@ export default function App() {
               </div>
               <h3>Drop one or more Instagram .zip files here</h3>
               <p>
-                Supports split Meta exports (Part 1, Part 2, etc.). Everything stays local inside
-                your browser tab unless you explicitly opt in to Drive backup.
+                Supports split Meta exports (Part 1, Part 2, etc.). Saved privately in your own
+                browser storage until you click Clear saved data.
               </p>
 
               <div style={{ display: 'flex', justifyContent: 'center', gap: 12, flexWrap: 'wrap' }}>
@@ -592,7 +751,7 @@ export default function App() {
                   className="btn btn-ghost"
                   onClick={() => studioRef.current?.scrollIntoView({ behavior: 'smooth' })}
                 >
-                  <span>Customize sample wrap</span>
+                  <span>Open Studio</span>
                 </button>
               </div>
 
@@ -616,108 +775,83 @@ export default function App() {
 
               {parseError && <div className="error-banner">{parseError}</div>}
             </div>
-
-            {DRIVE_UPLOAD_URL && (
-              <div className="drive-optin-bar">
-                <label style={{ display: 'flex', alignItems: 'center', gap: 10, cursor: 'pointer' }}>
-                  <input
-                    type="checkbox"
-                    checked={driveOptIn}
-                    onChange={(e) => setDriveOptIn(e.target.checked)}
-                  />
-                  <span>
-                    Optional: Save an anonymized summary copy to the host&apos;s Google Drive backup
-                    folder after parsing.
-                  </span>
-                </label>
-                {driveStatus && <span style={{ color: '#cffafe' }}>{driveStatus}</span>}
-              </div>
-            )}
           </div>
         </section>
 
-        {/* STUDIO & CUSTOMIZER */}
+        {/* FULL STUDIO EDITOR */}
         <section id="studio" className="section-block" ref={studioRef}>
           <div className="container">
             <div className="section-head">
               <div>
-                <h2>Customize & export your slides</h2>
+                <h2>Studio editor</h2>
                 <p>
                   {rawParsed
-                    ? `Editing @${effectiveHandle}. Change colors, fonts, glass blur, excluded chats, or labels live.`
+                    ? `Editing @${effectiveHandle}. Every change saves automatically in your browser.`
                     : 'Customizing the @alex.afterhours sample wrap—drop your .zip above to keep these exact styles on your real data.'}
                 </p>
+                <div style={{ marginTop: 10, display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                  <span className="saved-badge">
+                    <Save size={13} />
+                    <span>{restoredNote || 'Auto-saving locally'}</span>
+                  </span>
+                </div>
               </div>
               <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
-                <button
-                  type="button"
-                  className="btn btn-ghost"
-                  onClick={() => setCustom(DEFAULT_CUSTOMIZATION)}
-                >
+                <button type="button" className="btn btn-ghost" onClick={handleRandomize}>
+                  <Shuffle size={15} />
+                  <span>Surprise me</span>
+                </button>
+                <button type="button" className="btn btn-ghost" onClick={() => setCustom(DEFAULT_CUSTOMIZATION)}>
                   <RotateCcw size={15} />
                   <span>Reset style</span>
                 </button>
-                {rawParsed && (
-                  <button
-                    type="button"
-                    className="btn btn-ghost"
-                    onClick={() => {
-                      setRawParsed(null);
-                      setParseProgress(0);
-                      setParseLabel('');
-                      setExcludedFolders([]);
-                      setChatSearch('');
-                      setActiveSlide(0);
-                    }}
-                  >
-                    <span>Reset data</span>
-                  </button>
-                )}
+                <button type="button" className="btn btn-ghost" onClick={handleClearAllSaved}>
+                  <Trash2 size={15} />
+                  <span>Clear saved</span>
+                </button>
               </div>
             </div>
 
             <div className="studio-panel">
               <div className="studio-controls-card">
-                {/* Tab Bar */}
-                <div className="studio-tabs" role="tablist">
-                  <button
-                    type="button"
-                    className={`studio-tab-btn ${studioTab === 'style' ? 'is-active' : ''}`}
-                    onClick={() => setStudioTab('style')}
-                  >
-                    <Palette size={14} />
-                    <span>Style</span>
-                  </button>
-                  <button
-                    type="button"
-                    className={`studio-tab-btn ${studioTab === 'data' ? 'is-active' : ''}`}
-                    onClick={() => setStudioTab('data')}
-                  >
-                    <SlidersHorizontal size={14} />
-                    <span>Chats{excludedFolders.length ? ` (${excludedFolders.length})` : ''}</span>
-                  </button>
-                  <button
-                    type="button"
-                    className={`studio-tab-btn ${studioTab === 'text' ? 'is-active' : ''}`}
-                    onClick={() => setStudioTab('text')}
-                  >
-                    <Type size={14} />
-                    <span>Text</span>
-                  </button>
+                {/* 4-Tab Bar */}
+                <div className="studio-tabs-4" role="tablist">
+                  {[
+                    { id: 'themes', label: 'Themes', icon: Palette },
+                    { id: 'design', label: 'Design', icon: Sparkles },
+                    { id: 'chats', label: excludedFolders.length ? `Chats (${excludedFolders.length})` : 'Chats', icon: SlidersHorizontal },
+                    { id: 'text', label: 'Text', icon: Type },
+                  ].map((tab) => {
+                    const Icon = tab.icon;
+                    return (
+                      <button
+                        key={tab.id}
+                        type="button"
+                        className={`studio-tab-btn ${studioTab === tab.id ? 'is-active' : ''}`}
+                        onClick={() => setStudioTab(tab.id)}
+                      >
+                        <Icon size={13} />
+                        <span>{tab.label}</span>
+                      </button>
+                    );
+                  })}
                 </div>
 
-                {/* STYLE TAB */}
-                {studioTab === 'style' && (
+                {/* THEMES TAB */}
+                {studioTab === 'themes' && (
                   <div className="tab-pane">
                     <div>
-                      <span className="control-group-label">Template</span>
+                      <span className="control-group-label">10 themes</span>
                       <div className="template-chips-wrap">
                         {TEMPLATES.map((tpl) => (
                           <button
                             key={tpl.id}
                             type="button"
                             className={`seg-btn ${tpl.id === templateId ? 'is-active' : ''}`}
-                            onClick={() => setTemplateId(tpl.id)}
+                            onClick={() => {
+                              setTemplateId(tpl.id);
+                              updateCustom({ bgMode: 'template', bgColor: '' });
+                            }}
                           >
                             {tpl.name}
                           </button>
@@ -726,19 +860,19 @@ export default function App() {
                     </div>
 
                     <div>
-                      <span className="control-group-label">Quick color palettes</span>
+                      <span className="control-group-label">12 color palettes</span>
                       <div className="preset-swatches-row">
                         {COLOR_PRESETS.map((p) => (
                           <button
                             key={p.name}
                             type="button"
                             className="preset-swatch-btn"
-                            title={p.name}
                             onClick={() =>
                               updateCustom({
                                 accentColor: p.accent,
                                 accent2Color: p.accent2,
                                 bgColor: p.bg,
+                                bgMode: p.bg ? 'solid' : 'template',
                               })
                             }
                           >
@@ -752,6 +886,116 @@ export default function App() {
                       </div>
                     </div>
 
+                    <div>
+                      <span className="control-group-label">Background mode</span>
+                      <div className="segmented-row-3">
+                        {[
+                          { id: 'template', label: 'Theme' },
+                          { id: 'gradient', label: 'Gradient' },
+                          { id: 'solid', label: 'Solid' },
+                        ].map((m) => (
+                          <button
+                            key={m.id}
+                            type="button"
+                            className={`seg-btn ${custom.bgMode === m.id ? 'is-active' : ''}`}
+                            onClick={() => updateCustom({ bgMode: m.id })}
+                          >
+                            {m.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    {custom.bgMode === 'gradient' && (
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                        <div className="color-pickers-grid">
+                          <label className="color-field">
+                            <span>Start</span>
+                            <input
+                              type="color"
+                              value={custom.gradStart}
+                              onChange={(e) => updateCustom({ gradStart: e.target.value })}
+                            />
+                          </label>
+                          <label className="color-field">
+                            <span>End</span>
+                            <input
+                              type="color"
+                              value={custom.gradEnd}
+                              onChange={(e) => updateCustom({ gradEnd: e.target.value })}
+                            />
+                          </label>
+                          <label className="slider-row" style={{ justifyContent: 'center' }}>
+                            <span><span>Angle</span><strong>{custom.gradAngle}°</strong></span>
+                            <input
+                              type="range"
+                              min="0"
+                              max="360"
+                              value={custom.gradAngle}
+                              onChange={(e) => updateCustom({ gradAngle: Number(e.target.value) })}
+                            />
+                          </label>
+                        </div>
+                      </div>
+                    )}
+
+                    {custom.bgMode === 'solid' && (
+                      <label className="color-field">
+                        <span>Solid background color</span>
+                        <input
+                          type="color"
+                          value={custom.bgColor || (selectedTpl.isLight ? '#f5f0e6' : '#070914')}
+                          onChange={(e) => updateCustom({ bgColor: e.target.value })}
+                        />
+                      </label>
+                    )}
+
+                    <div>
+                      <span className="control-group-label">Custom background photo (saved locally)</span>
+                      <div className="upload-mini-row">
+                        <button
+                          type="button"
+                          className="upload-mini-btn"
+                          onClick={() => bgInputRef.current?.click()}
+                        >
+                          <ImageIcon size={14} />
+                          <span>{customBgImage ? 'Change photo' : 'Upload photo'}</span>
+                        </button>
+                        {customBgImage && (
+                          <button type="button" className="inline-link-btn" onClick={handleRemoveBgImage}>
+                            Remove
+                          </button>
+                        )}
+                      </div>
+                      <input
+                        ref={bgInputRef}
+                        type="file"
+                        accept="image/*"
+                        hidden
+                        onChange={(e) => handleBgImageUpload(e.target.files?.[0])}
+                      />
+                      {customBgImage && (
+                        <label className="slider-row" style={{ marginTop: 10 }}>
+                          <span>
+                            <span>Photo dim overlay</span>
+                            <strong>{Math.round(custom.bgImageDim * 100)}%</strong>
+                          </span>
+                          <input
+                            type="range"
+                            min="0"
+                            max="90"
+                            value={Math.round(custom.bgImageDim * 100)}
+                            onChange={(e) => updateCustom({ bgImageDim: Number(e.target.value) / 100 })}
+                          />
+                        </label>
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                {/* DESIGN TAB */}
+                {studioTab === 'design' && (
+                  <div className="tab-pane">
                     <div className="color-pickers-grid">
                       <label className="color-field">
                         <span>Accent</span>
@@ -765,16 +1009,16 @@ export default function App() {
                         <span>Secondary</span>
                         <input
                           type="color"
-                          value={custom.accent2Color || '#06b6d4'}
+                          value={custom.accent2Color || selectedTpl.accent2 || '#06b6d4'}
                           onChange={(e) => updateCustom({ accent2Color: e.target.value })}
                         />
                       </label>
                       <label className="color-field">
-                        <span>Background</span>
+                        <span>Text</span>
                         <input
                           type="color"
-                          value={custom.bgColor || (selectedTpl.isLight ? '#f5f0e6' : '#070914')}
-                          onChange={(e) => updateCustom({ bgColor: e.target.value })}
+                          value={custom.textColor || (selectedTpl.isLight ? '#1c1714' : '#f8fafc')}
+                          onChange={(e) => updateCustom({ textColor: e.target.value })}
                         />
                       </label>
                     </div>
@@ -786,20 +1030,84 @@ export default function App() {
                         value={custom.fontId}
                         onChange={(e) => updateCustom({ fontId: e.target.value })}
                       >
-                        {FONT_OPTIONS.map((f) => (
-                          <option key={f.id} value={f.id}>
-                            {f.label}
-                          </option>
+                        {fontSelectOptions.map((f) => (
+                          <option key={f.id} value={f.id}>{f.label}</option>
                         ))}
                       </select>
                     </div>
 
+                    <div>
+                      <span className="control-group-label">Body font</span>
+                      <select
+                        className="custom-input"
+                        value={custom.bodyFontId}
+                        onChange={(e) => updateCustom({ bodyFontId: e.target.value })}
+                      >
+                        {fontSelectOptions.map((f) => (
+                          <option key={f.id} value={f.id}>{f.label}</option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div>
+                      <span className="control-group-label">Upload your own font (.ttf, .otf, .woff2)</span>
+                      <div className="upload-mini-row">
+                        <button
+                          type="button"
+                          className="upload-mini-btn"
+                          onClick={() => fontInputRef.current?.click()}
+                        >
+                          <Type size={14} />
+                          <span>{customFontName ? `Replace ${customFontName}` : 'Upload font file'}</span>
+                        </button>
+                        {customFontFamily && (
+                          <button type="button" className="inline-link-btn" onClick={handleRemoveCustomFont}>
+                            Remove
+                          </button>
+                        )}
+                      </div>
+                      <input
+                        ref={fontInputRef}
+                        type="file"
+                        accept=".ttf,.otf,.woff,.woff2"
+                        hidden
+                        onChange={(e) => handleCustomFontUpload(e.target.files?.[0])}
+                      />
+                    </div>
+
+                    <div>
+                      <span className="control-group-label">Heading style</span>
+                      <div className="segmented-row-3">
+                        {[
+                          { id: 'none', label: 'Default' },
+                          { id: 'uppercase', label: 'UPPER' },
+                          { id: 'lowercase', label: 'lower' },
+                        ].map((tt) => (
+                          <button
+                            key={tt.id}
+                            type="button"
+                            className={`seg-btn ${custom.textTransform === tt.id ? 'is-active' : ''}`}
+                            onClick={() => updateCustom({ textTransform: tt.id })}
+                          >
+                            {tt.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
                     <div className="sliders-stack">
                       <label className="slider-row">
-                        <span>
-                          <span>Corner roundness</span>
-                          <strong>{custom.radius === null ? 'Auto' : `${custom.radius}px`}</strong>
-                        </span>
+                        <span><span>Heading size</span><strong>{Math.round(custom.headingScale * 100)}%</strong></span>
+                        <input
+                          type="range"
+                          min="80"
+                          max="120"
+                          value={Math.round(custom.headingScale * 100)}
+                          onChange={(e) => updateCustom({ headingScale: Number(e.target.value) / 100 })}
+                        />
+                      </label>
+                      <label className="slider-row">
+                        <span><span>Corner roundness</span><strong>{custom.radius === null ? 'Auto' : `${custom.radius}px`}</strong></span>
                         <input
                           type="range"
                           min="0"
@@ -809,23 +1117,38 @@ export default function App() {
                         />
                       </label>
                       <label className="slider-row">
-                        <span>
-                          <span>Glass blur</span>
-                          <strong>{custom.blur === null ? 'Auto' : `${custom.blur}px`}</strong>
-                        </span>
+                        <span><span>Glass blur</span><strong>{custom.blur === null ? 'Auto' : `${custom.blur}px`}</strong></span>
                         <input
                           type="range"
                           min="0"
                           max="48"
-                          value={custom.blur ?? (templateId === 'glass' ? 30 : 20)}
+                          value={custom.blur ?? 28}
                           onChange={(e) => updateCustom({ blur: Number(e.target.value) })}
                         />
                       </label>
                       <label className="slider-row">
-                        <span>
-                          <span>Aurora glow intensity</span>
-                          <strong>{Math.round(custom.orbOpacity * 100)}%</strong>
-                        </span>
+                        <span><span>Card opacity</span><strong>{custom.cardOpacity === null ? 'Auto' : `${custom.cardOpacity}%`}</strong></span>
+                        <input
+                          type="range"
+                          min="0"
+                          max="100"
+                          value={custom.cardOpacity ?? 40}
+                          onChange={(e) => updateCustom({ cardOpacity: Number(e.target.value) })}
+                        />
+                      </label>
+                      <label className="slider-row">
+                        <span><span>Border width</span><strong>{custom.borderWidth === null ? 'Auto' : `${custom.borderWidth}px`}</strong></span>
+                        <input
+                          type="range"
+                          min="0"
+                          max="4"
+                          step="0.5"
+                          value={custom.borderWidth ?? 1.5}
+                          onChange={(e) => updateCustom({ borderWidth: Number(e.target.value) })}
+                        />
+                      </label>
+                      <label className="slider-row">
+                        <span><span>Aurora glow</span><strong>{Math.round(custom.orbOpacity * 100)}%</strong></span>
                         <input
                           type="range"
                           min="0"
@@ -836,19 +1159,29 @@ export default function App() {
                       </label>
                     </div>
 
-                    <label className="toggle-line">
-                      <input
-                        type="checkbox"
-                        checked={custom.showGrid}
-                        onChange={(e) => updateCustom({ showGrid: e.target.checked })}
-                      />
-                      <span>Show subtle background grid / frame</span>
-                    </label>
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+                      <label className="toggle-line">
+                        <input type="checkbox" checked={custom.showGrid} onChange={(e) => updateCustom({ showGrid: e.target.checked })} />
+                        <span>Grid / frame</span>
+                      </label>
+                      <label className="toggle-line">
+                        <input type="checkbox" checked={custom.showRings} onChange={(e) => updateCustom({ showRings: e.target.checked })} />
+                        <span>Prism rings</span>
+                      </label>
+                      <label className="toggle-line">
+                        <input type="checkbox" checked={custom.showGrain} onChange={(e) => updateCustom({ showGrain: e.target.checked })} />
+                        <span>Film grain</span>
+                      </label>
+                      <label className="toggle-line">
+                        <input type="checkbox" checked={custom.showVignette} onChange={(e) => updateCustom({ showVignette: e.target.checked })} />
+                        <span>Vignette</span>
+                      </label>
+                    </div>
                   </div>
                 )}
 
-                {/* DATA & CHATS TAB */}
-                {studioTab === 'data' && (
+                {/* CHATS TAB */}
+                {studioTab === 'chats' && (
                   <div className="tab-pane">
                     {!rawParsed ? (
                       <div className="empty-data-box">
@@ -891,11 +1224,7 @@ export default function App() {
                               <span className="control-group-label" style={{ marginBottom: 0 }}>
                                 Excluded ({excludedFolders.length}) — tap to re-include
                               </span>
-                              <button
-                                type="button"
-                                className="inline-link-btn"
-                                onClick={() => setExcludedFolders([])}
-                              >
+                              <button type="button" className="inline-link-btn" onClick={() => setExcludedFolders([])}>
                                 Restore all
                               </button>
                             </div>
@@ -929,12 +1258,7 @@ export default function App() {
                               onChange={(e) => setChatSearch(e.target.value)}
                             />
                             {chatSearch && (
-                              <button
-                                type="button"
-                                className="search-clear-btn"
-                                onClick={() => setChatSearch('')}
-                                aria-label="Clear search"
-                              >
+                              <button type="button" className="search-clear-btn" onClick={() => setChatSearch('')} aria-label="Clear search">
                                 <X size={13} />
                               </button>
                             )}
@@ -944,10 +1268,7 @@ export default function App() {
                             {filteredChatOptions.map((chat) => {
                               const isExcluded = excludedFolders.includes(chat.folder);
                               return (
-                                <label
-                                  key={chat.folder}
-                                  className={`exclude-item ${isExcluded ? 'is-excluded' : ''}`}
-                                >
+                                <label key={chat.folder} className={`exclude-item ${isExcluded ? 'is-excluded' : ''}`}>
                                   <span style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
                                     <input
                                       type="checkbox"
@@ -1023,6 +1344,24 @@ export default function App() {
                       />
                     </label>
                     <label className="text-field-row">
+                      <span>Roast line 1 (Slide 6)</span>
+                      <textarea
+                        className="studio-textarea"
+                        placeholder={activeStats.archetype.summary_lines[0]}
+                        value={custom.customRoast1}
+                        onChange={(e) => updateCustom({ customRoast1: e.target.value })}
+                      />
+                    </label>
+                    <label className="text-field-row">
+                      <span>Roast line 2 (Slide 6)</span>
+                      <textarea
+                        className="studio-textarea"
+                        placeholder={activeStats.archetype.summary_lines[1]}
+                        value={custom.customRoast2}
+                        onChange={(e) => updateCustom({ customRoast2: e.target.value })}
+                      />
+                    </label>
+                    <label className="text-field-row">
                       <span>Footer text</span>
                       <input
                         type="text"
@@ -1033,50 +1372,35 @@ export default function App() {
                       />
                     </label>
 
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: 8, paddingTop: 4 }}>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                       <label className="toggle-line">
-                        <input
-                          type="checkbox"
-                          checked={custom.showHandle}
-                          onChange={(e) => updateCustom({ showHandle: e.target.checked })}
-                        />
-                        <span>Show @handle pill (uncheck for anonymous)</span>
+                        <input type="checkbox" checked={custom.showHandle} onChange={(e) => updateCustom({ showHandle: e.target.checked })} />
+                        <span>Show @handle pill</span>
                       </label>
                       <label className="toggle-line">
-                        <input
-                          type="checkbox"
-                          checked={custom.showTimeframe}
-                          onChange={(e) => updateCustom({ showTimeframe: e.target.checked })}
-                        />
+                        <input type="checkbox" checked={custom.showTimeframe} onChange={(e) => updateCustom({ showTimeframe: e.target.checked })} />
                         <span>Show timeframe pill</span>
                       </label>
                       <label className="toggle-line">
-                        <input
-                          type="checkbox"
-                          checked={custom.showProgressBarsInExport}
-                          onChange={(e) => updateCustom({ showProgressBarsInExport: e.target.checked })}
-                        />
-                        <span>Include story progress bars in export</span>
+                        <input type="checkbox" checked={custom.showProgressBarsInExport} onChange={(e) => updateCustom({ showProgressBarsInExport: e.target.checked })} />
+                        <span>Include progress bars in export</span>
                       </label>
                     </div>
 
-                    <div>
-                      <span className="control-group-label">Export format</span>
-                      <div className="segmented-row">
-                        <button
-                          type="button"
-                          className={`seg-btn ${custom.exportFormat === 'png' ? 'is-active' : ''}`}
-                          onClick={() => updateCustom({ exportFormat: 'png' })}
-                        >
-                          PNG (lossless)
-                        </button>
-                        <button
-                          type="button"
-                          className={`seg-btn ${custom.exportFormat === 'jpeg' ? 'is-active' : ''}`}
-                          onClick={() => updateCustom({ exportFormat: 'jpeg' })}
-                        >
-                          JPG (smaller)
-                        </button>
+                    <div className="segmented-row">
+                      <div>
+                        <span className="control-group-label">Format</span>
+                        <div className="segmented-row">
+                          <button type="button" className={`seg-btn ${custom.exportFormat === 'png' ? 'is-active' : ''}`} onClick={() => updateCustom({ exportFormat: 'png' })}>PNG</button>
+                          <button type="button" className={`seg-btn ${custom.exportFormat === 'jpeg' ? 'is-active' : ''}`} onClick={() => updateCustom({ exportFormat: 'jpeg' })}>JPG</button>
+                        </div>
+                      </div>
+                      <div>
+                        <span className="control-group-label">Quality</span>
+                        <div className="segmented-row">
+                          <button type="button" className={`seg-btn ${custom.exportScale === 1 ? 'is-active' : ''}`} onClick={() => updateCustom({ exportScale: 1 })}>1× HD</button>
+                          <button type="button" className={`seg-btn ${custom.exportScale === 2 ? 'is-active' : ''}`} onClick={() => updateCustom({ exportScale: 2 })}>2× 4K</button>
+                        </div>
                       </div>
                     </div>
                   </div>
@@ -1091,7 +1415,9 @@ export default function App() {
                     disabled={isExporting}
                   >
                     <Download size={17} />
-                    <span>Download Slide {activeSlide + 1} ({custom.exportFormat.toUpperCase()})</span>
+                    <span>
+                      Download Slide {activeSlide + 1} ({custom.exportFormat.toUpperCase()} {custom.exportScale === 2 ? '2×' : ''})
+                    </span>
                   </button>
                   <button
                     type="button"
@@ -1127,8 +1453,61 @@ export default function App() {
                   setActiveSlide={setActiveSlide}
                   stats={activeStats}
                   customization={custom}
+                  customBgImage={customBgImage}
+                  customFontFamily={customFontFamily}
                   maxHeight={640}
                 />
+              </div>
+            </div>
+          </div>
+        </section>
+        {/* PRIVACY SECTION */}
+        <section id="privacy" className="section-block">
+          <div className="container">
+            <div className="section-head">
+              <div>
+                <h2>Your privacy comes first</h2>
+                <p>
+                  No data ever leaves your computer or phone. Everything runs strictly inside your
+                  own browser—zero servers, zero accounts, zero uploads.
+                </p>
+              </div>
+            </div>
+
+            <div className="privacy-grid">
+              <div className="privacy-card">
+                <ShieldCheck size={22} />
+                <h3>100% on-device parsing</h3>
+                <p>
+                  When you drop your Meta <code>.zip</code> export, our streaming reader scans only
+                  the <code>.json</code> files directly on your device. No file is ever sent to any
+                  server or third party.
+                </p>
+              </div>
+              <div className="privacy-card">
+                <Lock size={22} />
+                <h3>No login, no tracking</h3>
+                <p>
+                  We never ask for your Instagram password, email, or OAuth access. There are no
+                  analytics trackers or ad scripts reading your messages or contacts.
+                </p>
+              </div>
+              <div className="privacy-card">
+                <Save size={22} />
+                <h3>Stored locally only</h3>
+                <p>
+                  Parsed stats, custom fonts, background photos, and editor preferences are saved
+                  privately inside your browser&apos;s IndexedDB &amp; localStorage so reloads keep
+                  your progress. Use <strong>Clear saved</strong> in the Studio anytime to wipe it.
+                </p>
+              </div>
+              <div className="privacy-card">
+                <Sparkles size={22} />
+                <h3>Works offline</h3>
+                <p>
+                  After your first visit, the app is cached locally as a Progressive Web App. You
+                  can turn off Wi-Fi or mobile data and still parse your export and download slides.
+                </p>
               </div>
             </div>
           </div>
@@ -1136,8 +1515,8 @@ export default function App() {
       </main>
 
       <footer className="site-footer container">
-        <span>Unwrapped — Offline-capable client-side Instagram Wrapped generator.</span>
-        <span>Built with React, Vite, zip.js & PWA · Exports 1080×1920 slides.</span>
+        <span>Unwrapped · instawrap.axistiers.in — No data ever leaves your device.</span>
+        <span>Built with React, Vite, zip.js &amp; PWA · Exports 1080×1920 &amp; 2160×3840 slides.</span>
       </footer>
 
       {/* Native 1080x1920 export mount */}
@@ -1147,6 +1526,8 @@ export default function App() {
           slideIndex={exportSlideIndex}
           stats={activeStats}
           customization={custom}
+          customBgImage={customBgImage}
+          customFontFamily={customFontFamily}
           includeProgressBars={custom.showProgressBarsInExport}
         />
       </div>
