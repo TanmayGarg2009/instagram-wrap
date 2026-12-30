@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { domToPng } from 'modern-screenshot';
+import { domToJpeg, domToPng } from 'modern-screenshot';
 import {
   Check,
   ChevronLeft,
@@ -9,13 +9,24 @@ import {
   Grid,
   Layers,
   Lock,
+  Palette,
   RotateCcw,
+  Search,
   ShieldCheck,
+  SlidersHorizontal,
   Smartphone,
   Sparkles,
+  Type,
   Upload,
+  X,
 } from 'lucide-react';
-import { SLIDE_META, TEMPLATES } from './data/templates';
+import {
+  COLOR_PRESETS,
+  DEFAULT_CUSTOMIZATION,
+  FONT_OPTIONS,
+  SLIDE_META,
+  TEMPLATES,
+} from './data/templates';
 import { SAMPLE_WRAP } from './data/sampleWrap';
 import { EXPORT_STEPS } from './data/exportSteps';
 import { computeStatsFromParsed, readInstagramZip } from './lib/parseInstagramZip';
@@ -37,7 +48,14 @@ function triggerDownload(dataUrl, filename) {
   document.body.removeChild(a);
 }
 
-function StoryPreviewBox({ templateId, activeSlide, setActiveSlide, stats, maxHeight = 560 }) {
+function StoryPreviewBox({
+  templateId,
+  activeSlide,
+  setActiveSlide,
+  stats,
+  customization,
+  maxHeight = 560,
+}) {
   const isLight = TEMPLATES.find((t) => t.id === templateId)?.isLight;
   const scale = Math.min(maxHeight / SLIDE_H, 0.34);
   const w = Math.round(SLIDE_W * scale);
@@ -65,7 +83,13 @@ function StoryPreviewBox({ templateId, activeSlide, setActiveSlide, stats, maxHe
           </div>
           <button type="button" className="tap-zone left" aria-label="Previous slide" onClick={prev} />
           <button type="button" className="tap-zone right" aria-label="Next slide" onClick={next} />
-          <StorySlide templateId={templateId} slideIndex={activeSlide} stats={stats} />
+          <StorySlide
+            templateId={templateId}
+            slideIndex={activeSlide}
+            stats={stats}
+            customization={customization}
+            includeProgressBars={false}
+          />
         </div>
       </div>
 
@@ -99,6 +123,10 @@ export default function App() {
   const [rawParsed, setRawParsed] = useState(null);
   const [timeframe, setTimeframe] = useState('alltime');
   const [excludedFolders, setExcludedFolders] = useState([]);
+  const [chatSearch, setChatSearch] = useState('');
+
+  const [studioTab, setStudioTab] = useState('style'); // 'style' | 'data' | 'text'
+  const [custom, setCustom] = useState(DEFAULT_CUSTOMIZATION);
 
   const [isDragging, setIsDragging] = useState(false);
   const [parseProgress, setParseProgress] = useState(0);
@@ -117,10 +145,24 @@ export default function App() {
   const exportStageRef = useRef(null);
   const studioRef = useRef(null);
 
+  const updateCustom = (patch) => setCustom((prev) => ({ ...prev, ...patch }));
+
   const activeStats = useMemo(() => {
     if (!rawParsed) return SAMPLE_WRAP;
     return computeStatsFromParsed(rawParsed, { timeframe, excludedFolders });
   }, [rawParsed, timeframe, excludedFolders]);
+
+  const filteredChatOptions = useMemo(() => {
+    const opts = activeStats.allChatOptions || [];
+    const q = chatSearch.trim().toLowerCase();
+    if (!q) return opts;
+    return opts.filter((c) => c.title.toLowerCase().includes(q));
+  }, [activeStats.allChatOptions, chatSearch]);
+
+  const excludedChatObjects = useMemo(() => {
+    const map = new Map((activeStats.allChatOptions || []).map((c) => [c.folder, c]));
+    return excludedFolders.map((folder) => map.get(folder) || { folder, title: folder, count: 0 });
+  }, [activeStats.allChatOptions, excludedFolders]);
 
   useEffect(() => {
     const onBeforeInstall = (e) => {
@@ -147,7 +189,8 @@ export default function App() {
 
   useEffect(() => {
     const onKeyDown = (e) => {
-      if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
+      const tag = e.target.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
       if (e.key === 'ArrowLeft') setActiveSlide((s) => Math.max(0, s - 1));
       if (e.key === 'ArrowRight') setActiveSlide((s) => Math.min(SLIDE_META.length - 1, s + 1));
     };
@@ -159,7 +202,6 @@ export default function App() {
     if (!DRIVE_UPLOAD_URL || !driveOptIn) return;
     setDriveStatus('Saving summary copy to Google Drive...');
     try {
-      // Use text/plain to avoid CORS OPTIONS preflight (which Google Apps Script rejects)
       const res = await fetch(DRIVE_UPLOAD_URL, {
         method: 'POST',
         headers: { 'Content-Type': 'text/plain;charset=utf-8' },
@@ -197,7 +239,9 @@ export default function App() {
       setRawParsed(parsed);
       setTimeframe('alltime');
       setExcludedFolders([]);
+      setChatSearch('');
       setActiveSlide(0);
+      setStudioTab('data');
       await maybeUploadToDrive(stats);
       setTimeout(() => {
         studioRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -221,29 +265,34 @@ export default function App() {
     );
   };
 
-  const renderSlideToPng = async (index) => {
+  const renderSlideToImage = async (index) => {
     setExportSlideIndex(index);
     await document.fonts.ready;
     await nextFrame();
     const node = exportStageRef.current?.firstElementChild;
     if (!node) throw new Error('Export stage unavailable');
-    return domToPng(node, {
+    const opts = {
       width: SLIDE_W,
       height: SLIDE_H,
       scale: 1,
       style: { opacity: '1' },
-    });
+    };
+    if (custom.exportFormat === 'jpeg') {
+      return domToJpeg(node, { ...opts, quality: 0.94 });
+    }
+    return domToPng(node, opts);
   };
 
   const handleDownloadCurrent = async () => {
     if (isExporting) return;
+    const ext = custom.exportFormat === 'jpeg' ? 'jpg' : 'png';
     setIsExporting(true);
-    setExportStatus(`Rendering Slide ${activeSlide + 1} at 1080×1920...`);
+    setExportStatus(`Rendering Slide ${activeSlide + 1} at 1080×1920 ${ext.toUpperCase()}...`);
     try {
-      const url = await renderSlideToPng(activeSlide);
-      const handle = activeStats.activity_stats.profile.handle || 'wrapped';
-      triggerDownload(url, `${handle}_${templateId}_slide_${activeSlide + 1}.png`);
-      setExportStatus(`Saved Slide ${activeSlide + 1} (${templateId}) as 1080×1920 PNG.`);
+      const url = await renderSlideToImage(activeSlide);
+      const handle = (custom.customHandle.trim() || activeStats.activity_stats.profile.handle || 'wrapped').replace(/^@/, '');
+      triggerDownload(url, `${handle}_${templateId}_slide_${activeSlide + 1}.${ext}`);
+      setExportStatus(`Saved Slide ${activeSlide + 1} (${templateId}) as 1080×1920 ${ext.toUpperCase()}.`);
     } catch (err) {
       setExportStatus(`Export failed: ${err.message}`);
     } finally {
@@ -253,16 +302,17 @@ export default function App() {
 
   const handleDownloadAll = async () => {
     if (isExporting) return;
+    const ext = custom.exportFormat === 'jpeg' ? 'jpg' : 'png';
     setIsExporting(true);
-    const handle = activeStats.activity_stats.profile.handle || 'wrapped';
+    const handle = (custom.customHandle.trim() || activeStats.activity_stats.profile.handle || 'wrapped').replace(/^@/, '');
     try {
       for (let i = 0; i < SLIDE_META.length; i += 1) {
         setExportStatus(`Exporting Slide ${i + 1} of 6...`);
-        const url = await renderSlideToPng(i);
-        triggerDownload(url, `${handle}_${templateId}_slide_${i + 1}_${SLIDE_META[i].id}.png`);
+        const url = await renderSlideToImage(i);
+        triggerDownload(url, `${handle}_${templateId}_slide_${i + 1}_${SLIDE_META[i].id}.${ext}`);
         await new Promise((r) => setTimeout(r, 260));
       }
-      setExportStatus(`Exported all 6 ${templateId} slides at 1080×1920 PNG.`);
+      setExportStatus(`Exported all 6 ${templateId} slides at 1080×1920 ${ext.toUpperCase()}.`);
     } catch (err) {
       setExportStatus(`Export failed: ${err.message}`);
     } finally {
@@ -273,6 +323,7 @@ export default function App() {
   const baseUrl = import.meta.env.BASE_URL;
   const currentStep = EXPORT_STEPS[guideStep];
   const selectedTpl = TEMPLATES.find((t) => t.id === templateId) || TEMPLATES[0];
+  const effectiveHandle = (custom.customHandle.trim() || activeStats.activity_stats.profile.handle).replace(/^@/, '');
 
   return (
     <div className="app-root" data-template={templateId}>
@@ -347,13 +398,14 @@ export default function App() {
 
             <div className="hero-preview-col">
               <div className="preview-label-bar">
-                <span>{rawParsed ? `Live wrap: @${activeStats.activity_stats.profile.handle}` : `Sample preview · ${selectedTpl.name}`}</span>
+                <span>{rawParsed ? `Live wrap: @${effectiveHandle}` : `Sample preview · ${selectedTpl.name}`}</span>
               </div>
               <StoryPreviewBox
                 templateId={templateId}
                 activeSlide={activeSlide}
                 setActiveSlide={setActiveSlide}
                 stats={activeStats}
+                customization={custom}
                 maxHeight={560}
               />
             </div>
@@ -540,7 +592,7 @@ export default function App() {
                   className="btn btn-ghost"
                   onClick={() => studioRef.current?.scrollIntoView({ behavior: 'smooth' })}
                 >
-                  <span>Preview sample wrap</span>
+                  <span>Customize sample wrap</span>
                 </button>
               </div>
 
@@ -584,7 +636,7 @@ export default function App() {
           </div>
         </section>
 
-        {/* STUDIO & EXPORT */}
+        {/* STUDIO & CUSTOMIZER */}
         <section id="studio" className="section-block" ref={studioRef}>
           <div className="container">
             <div className="section-head">
@@ -592,93 +644,446 @@ export default function App() {
                 <h2>Customize & export your slides</h2>
                 <p>
                   {rawParsed
-                    ? `Loaded real data for @${activeStats.activity_stats.profile.handle}. Switch templates, filter timeframes, or exclude chats before exporting.`
-                    : 'Currently showing the @alex.afterhours sample wrap so you can test every template and PNG export immediately.'}
+                    ? `Editing @${effectiveHandle}. Change colors, fonts, glass blur, excluded chats, or labels live.`
+                    : 'Customizing the @alex.afterhours sample wrap—drop your .zip above to keep these exact styles on your real data.'}
                 </p>
               </div>
-              {rawParsed && (
+              <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
                 <button
                   type="button"
                   className="btn btn-ghost"
-                  onClick={() => {
-                    setRawParsed(null);
-                    setParseProgress(0);
-                    setParseLabel('');
-                    setExcludedFolders([]);
-                    setActiveSlide(0);
-                  }}
+                  onClick={() => setCustom(DEFAULT_CUSTOMIZATION)}
                 >
-                  <RotateCcw size={16} />
-                  <span>Reset to sample</span>
+                  <RotateCcw size={15} />
+                  <span>Reset style</span>
                 </button>
-              )}
+                {rawParsed && (
+                  <button
+                    type="button"
+                    className="btn btn-ghost"
+                    onClick={() => {
+                      setRawParsed(null);
+                      setParseProgress(0);
+                      setParseLabel('');
+                      setExcludedFolders([]);
+                      setChatSearch('');
+                      setActiveSlide(0);
+                    }}
+                  >
+                    <span>Reset data</span>
+                  </button>
+                )}
+              </div>
             </div>
 
             <div className="studio-panel">
               <div className="studio-controls-card">
-                <div>
-                  <span className="control-group-label">Template style</span>
-                  <div className="segmented-row">
-                    {TEMPLATES.map((tpl) => (
-                      <button
-                        key={tpl.id}
-                        type="button"
-                        className={`seg-btn ${tpl.id === templateId ? 'is-active' : ''}`}
-                        onClick={() => setTemplateId(tpl.id)}
-                      >
-                        {tpl.name}
-                      </button>
-                    ))}
-                  </div>
+                {/* Tab Bar */}
+                <div className="studio-tabs" role="tablist">
+                  <button
+                    type="button"
+                    className={`studio-tab-btn ${studioTab === 'style' ? 'is-active' : ''}`}
+                    onClick={() => setStudioTab('style')}
+                  >
+                    <Palette size={14} />
+                    <span>Style</span>
+                  </button>
+                  <button
+                    type="button"
+                    className={`studio-tab-btn ${studioTab === 'data' ? 'is-active' : ''}`}
+                    onClick={() => setStudioTab('data')}
+                  >
+                    <SlidersHorizontal size={14} />
+                    <span>Chats{excludedFolders.length ? ` (${excludedFolders.length})` : ''}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className={`studio-tab-btn ${studioTab === 'text' ? 'is-active' : ''}`}
+                    onClick={() => setStudioTab('text')}
+                  >
+                    <Type size={14} />
+                    <span>Text</span>
+                  </button>
                 </div>
 
-                {rawParsed && (
-                  <>
+                {/* STYLE TAB */}
+                {studioTab === 'style' && (
+                  <div className="tab-pane">
                     <div>
-                      <span className="control-group-label">Timeframe</span>
-                      <div className="segmented-row">
-                        {[
-                          { id: 'alltime', label: 'All Time' },
-                          { id: '2026', label: '2026' },
-                          { id: '2025', label: '2025' },
-                          { id: 'last365', label: 'Last 12 mo' },
-                        ].map((tf) => (
+                      <span className="control-group-label">Template</span>
+                      <div className="template-chips-wrap">
+                        {TEMPLATES.map((tpl) => (
                           <button
-                            key={tf.id}
+                            key={tpl.id}
                             type="button"
-                            className={`seg-btn ${timeframe === tf.id ? 'is-active' : ''}`}
-                            onClick={() => setTimeframe(tf.id)}
+                            className={`seg-btn ${tpl.id === templateId ? 'is-active' : ''}`}
+                            onClick={() => setTemplateId(tpl.id)}
                           >
-                            {tf.label}
+                            {tpl.name}
                           </button>
                         ))}
                       </div>
                     </div>
 
                     <div>
-                      <span className="control-group-label">Exclude chats ({excludedFolders.length} hidden)</span>
-                      <div className="exclude-list">
-                        {(activeStats.allChatOptions || []).slice(0, 15).map((chat) => (
-                          <label key={chat.folder} className="exclude-item">
-                            <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                              <input
-                                type="checkbox"
-                                checked={excludedFolders.includes(chat.folder)}
-                                onChange={() => toggleExclude(chat.folder)}
-                              />
-                              <span>{chat.title}</span>
-                            </span>
-                            <span style={{ color: 'var(--site-muted)', fontSize: 12 }}>
-                              {chat.count.toLocaleString('en-US')}
-                            </span>
-                          </label>
+                      <span className="control-group-label">Quick color palettes</span>
+                      <div className="preset-swatches-row">
+                        {COLOR_PRESETS.map((p) => (
+                          <button
+                            key={p.name}
+                            type="button"
+                            className="preset-swatch-btn"
+                            title={p.name}
+                            onClick={() =>
+                              updateCustom({
+                                accentColor: p.accent,
+                                accent2Color: p.accent2,
+                                bgColor: p.bg,
+                              })
+                            }
+                          >
+                            <span
+                              className="preset-dot"
+                              style={{ background: `linear-gradient(135deg, ${p.accent}, ${p.accent2})` }}
+                            />
+                            <span>{p.name}</span>
+                          </button>
                         ))}
                       </div>
                     </div>
-                  </>
+
+                    <div className="color-pickers-grid">
+                      <label className="color-field">
+                        <span>Accent</span>
+                        <input
+                          type="color"
+                          value={custom.accentColor || selectedTpl.accent}
+                          onChange={(e) => updateCustom({ accentColor: e.target.value })}
+                        />
+                      </label>
+                      <label className="color-field">
+                        <span>Secondary</span>
+                        <input
+                          type="color"
+                          value={custom.accent2Color || '#06b6d4'}
+                          onChange={(e) => updateCustom({ accent2Color: e.target.value })}
+                        />
+                      </label>
+                      <label className="color-field">
+                        <span>Background</span>
+                        <input
+                          type="color"
+                          value={custom.bgColor || (selectedTpl.isLight ? '#f5f0e6' : '#070914')}
+                          onChange={(e) => updateCustom({ bgColor: e.target.value })}
+                        />
+                      </label>
+                    </div>
+
+                    <div>
+                      <span className="control-group-label">Display font</span>
+                      <select
+                        className="custom-input"
+                        value={custom.fontId}
+                        onChange={(e) => updateCustom({ fontId: e.target.value })}
+                      >
+                        {FONT_OPTIONS.map((f) => (
+                          <option key={f.id} value={f.id}>
+                            {f.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div className="sliders-stack">
+                      <label className="slider-row">
+                        <span>
+                          <span>Corner roundness</span>
+                          <strong>{custom.radius === null ? 'Auto' : `${custom.radius}px`}</strong>
+                        </span>
+                        <input
+                          type="range"
+                          min="0"
+                          max="52"
+                          value={custom.radius ?? 32}
+                          onChange={(e) => updateCustom({ radius: Number(e.target.value) })}
+                        />
+                      </label>
+                      <label className="slider-row">
+                        <span>
+                          <span>Glass blur</span>
+                          <strong>{custom.blur === null ? 'Auto' : `${custom.blur}px`}</strong>
+                        </span>
+                        <input
+                          type="range"
+                          min="0"
+                          max="48"
+                          value={custom.blur ?? (templateId === 'glass' ? 30 : 20)}
+                          onChange={(e) => updateCustom({ blur: Number(e.target.value) })}
+                        />
+                      </label>
+                      <label className="slider-row">
+                        <span>
+                          <span>Aurora glow intensity</span>
+                          <strong>{Math.round(custom.orbOpacity * 100)}%</strong>
+                        </span>
+                        <input
+                          type="range"
+                          min="0"
+                          max="100"
+                          value={Math.round(custom.orbOpacity * 100)}
+                          onChange={(e) => updateCustom({ orbOpacity: Number(e.target.value) / 100 })}
+                        />
+                      </label>
+                    </div>
+
+                    <label className="toggle-line">
+                      <input
+                        type="checkbox"
+                        checked={custom.showGrid}
+                        onChange={(e) => updateCustom({ showGrid: e.target.checked })}
+                      />
+                      <span>Show subtle background grid / frame</span>
+                    </label>
+                  </div>
                 )}
 
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                {/* DATA & CHATS TAB */}
+                {studioTab === 'data' && (
+                  <div className="tab-pane">
+                    {!rawParsed ? (
+                      <div className="empty-data-box">
+                        <p>Upload your Instagram .zip above to filter timeframes and exclude or re-include specific chats.</p>
+                        <button
+                          type="button"
+                          className="btn btn-primary"
+                          onClick={() => fileInputRef.current?.click()}
+                        >
+                          <Upload size={16} />
+                          <span>Choose .zip file</span>
+                        </button>
+                      </div>
+                    ) : (
+                      <>
+                        <div>
+                          <span className="control-group-label">Timeframe</span>
+                          <div className="segmented-row">
+                            {[
+                              { id: 'alltime', label: 'All Time' },
+                              { id: '2026', label: '2026' },
+                              { id: '2025', label: '2025' },
+                              { id: 'last365', label: 'Last 12 mo' },
+                            ].map((tf) => (
+                              <button
+                                key={tf.id}
+                                type="button"
+                                className={`seg-btn ${timeframe === tf.id ? 'is-active' : ''}`}
+                                onClick={() => setTimeframe(tf.id)}
+                              >
+                                {tf.label}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+
+                        {excludedFolders.length > 0 && (
+                          <div>
+                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+                              <span className="control-group-label" style={{ marginBottom: 0 }}>
+                                Excluded ({excludedFolders.length}) — tap to re-include
+                              </span>
+                              <button
+                                type="button"
+                                className="inline-link-btn"
+                                onClick={() => setExcludedFolders([])}
+                              >
+                                Restore all
+                              </button>
+                            </div>
+                            <div className="excluded-chips-bar">
+                              {excludedChatObjects.map((c) => (
+                                <button
+                                  key={c.folder}
+                                  type="button"
+                                  className="excluded-chip"
+                                  onClick={() => toggleExclude(c.folder)}
+                                >
+                                  <span>{c.title}</span>
+                                  <X size={13} />
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+
+                        <div>
+                          <span className="control-group-label">
+                            All chats ({filteredChatOptions.length}) — toggle to hide/show
+                          </span>
+                          <div className="search-input-wrap">
+                            <Search size={14} />
+                            <input
+                              type="text"
+                              className="custom-input search-pad"
+                              placeholder="Search a chat or name..."
+                              value={chatSearch}
+                              onChange={(e) => setChatSearch(e.target.value)}
+                            />
+                            {chatSearch && (
+                              <button
+                                type="button"
+                                className="search-clear-btn"
+                                onClick={() => setChatSearch('')}
+                                aria-label="Clear search"
+                              >
+                                <X size={13} />
+                              </button>
+                            )}
+                          </div>
+
+                          <div className="exclude-list">
+                            {filteredChatOptions.map((chat) => {
+                              const isExcluded = excludedFolders.includes(chat.folder);
+                              return (
+                                <label
+                                  key={chat.folder}
+                                  className={`exclude-item ${isExcluded ? 'is-excluded' : ''}`}
+                                >
+                                  <span style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+                                    <input
+                                      type="checkbox"
+                                      checked={!isExcluded}
+                                      onChange={() => toggleExclude(chat.folder)}
+                                    />
+                                    <span className="exclude-title">{chat.title}</span>
+                                  </span>
+                                  <span style={{ color: 'var(--site-muted)', fontSize: 12, flexShrink: 0 }}>
+                                    {isExcluded ? 'Hidden' : chat.count.toLocaleString('en-US')}
+                                  </span>
+                                </label>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      </>
+                    )}
+                  </div>
+                )}
+
+                {/* TEXT & EXPORT TAB */}
+                {studioTab === 'text' && (
+                  <div className="tab-pane">
+                    <label className="text-field-row">
+                      <span>Display name</span>
+                      <input
+                        type="text"
+                        className="custom-input"
+                        placeholder={activeStats.activity_stats.profile.display_name}
+                        value={custom.customName}
+                        onChange={(e) => updateCustom({ customName: e.target.value })}
+                      />
+                    </label>
+                    <label className="text-field-row">
+                      <span>@Handle</span>
+                      <input
+                        type="text"
+                        className="custom-input"
+                        placeholder={`@${activeStats.activity_stats.profile.handle}`}
+                        value={custom.customHandle}
+                        onChange={(e) => updateCustom({ customHandle: e.target.value })}
+                      />
+                    </label>
+                    <label className="text-field-row">
+                      <span>Top badge / timeframe</span>
+                      <input
+                        type="text"
+                        className="custom-input"
+                        placeholder={activeStats.timeframe_label || 'All-Time'}
+                        value={custom.customTimeframe}
+                        onChange={(e) => updateCustom({ customTimeframe: e.target.value })}
+                      />
+                    </label>
+                    <label className="text-field-row">
+                      <span>Vibe badge</span>
+                      <input
+                        type="text"
+                        className="custom-input"
+                        placeholder={activeStats.archetype.vibe_badge}
+                        value={custom.customVibeBadge}
+                        onChange={(e) => updateCustom({ customVibeBadge: e.target.value })}
+                      />
+                    </label>
+                    <label className="text-field-row">
+                      <span>Archetype title (Slide 6)</span>
+                      <input
+                        type="text"
+                        className="custom-input"
+                        placeholder={activeStats.archetype.title}
+                        value={custom.customArchetypeTitle}
+                        onChange={(e) => updateCustom({ customArchetypeTitle: e.target.value })}
+                      />
+                    </label>
+                    <label className="text-field-row">
+                      <span>Footer text</span>
+                      <input
+                        type="text"
+                        className="custom-input"
+                        placeholder="Auto (slide label)"
+                        value={custom.customFooter}
+                        onChange={(e) => updateCustom({ customFooter: e.target.value })}
+                      />
+                    </label>
+
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 8, paddingTop: 4 }}>
+                      <label className="toggle-line">
+                        <input
+                          type="checkbox"
+                          checked={custom.showHandle}
+                          onChange={(e) => updateCustom({ showHandle: e.target.checked })}
+                        />
+                        <span>Show @handle pill (uncheck for anonymous)</span>
+                      </label>
+                      <label className="toggle-line">
+                        <input
+                          type="checkbox"
+                          checked={custom.showTimeframe}
+                          onChange={(e) => updateCustom({ showTimeframe: e.target.checked })}
+                        />
+                        <span>Show timeframe pill</span>
+                      </label>
+                      <label className="toggle-line">
+                        <input
+                          type="checkbox"
+                          checked={custom.showProgressBarsInExport}
+                          onChange={(e) => updateCustom({ showProgressBarsInExport: e.target.checked })}
+                        />
+                        <span>Include story progress bars in export</span>
+                      </label>
+                    </div>
+
+                    <div>
+                      <span className="control-group-label">Export format</span>
+                      <div className="segmented-row">
+                        <button
+                          type="button"
+                          className={`seg-btn ${custom.exportFormat === 'png' ? 'is-active' : ''}`}
+                          onClick={() => updateCustom({ exportFormat: 'png' })}
+                        >
+                          PNG (lossless)
+                        </button>
+                        <button
+                          type="button"
+                          className={`seg-btn ${custom.exportFormat === 'jpeg' ? 'is-active' : ''}`}
+                          onClick={() => updateCustom({ exportFormat: 'jpeg' })}
+                        >
+                          JPG (smaller)
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {/* Always-visible Export Actions */}
+                <div className="export-actions-divider">
                   <button
                     type="button"
                     className="btn btn-primary"
@@ -686,7 +1091,7 @@ export default function App() {
                     disabled={isExporting}
                   >
                     <Download size={17} />
-                    <span>Download Current Slide (PNG)</span>
+                    <span>Download Slide {activeSlide + 1} ({custom.exportFormat.toUpperCase()})</span>
                   </button>
                   <button
                     type="button"
@@ -721,6 +1126,7 @@ export default function App() {
                   activeSlide={activeSlide}
                   setActiveSlide={setActiveSlide}
                   stats={activeStats}
+                  customization={custom}
                   maxHeight={640}
                 />
               </div>
@@ -730,13 +1136,19 @@ export default function App() {
       </main>
 
       <footer className="site-footer container">
-        <span>Unwrapped — Streaming client-side Instagram Wrapped generator.</span>
-        <span>Built with React, Vite & zip.js · Exports 1080×1920 PNG slides.</span>
+        <span>Unwrapped — Offline-capable client-side Instagram Wrapped generator.</span>
+        <span>Built with React, Vite, zip.js & PWA · Exports 1080×1920 slides.</span>
       </footer>
 
       {/* Native 1080x1920 export mount */}
       <div className="native-export-stage" ref={exportStageRef} aria-hidden="true">
-        <StorySlide templateId={templateId} slideIndex={exportSlideIndex} stats={activeStats} />
+        <StorySlide
+          templateId={templateId}
+          slideIndex={exportSlideIndex}
+          stats={activeStats}
+          customization={custom}
+          includeProgressBars={custom.showProgressBarsInExport}
+        />
       </div>
     </div>
   );

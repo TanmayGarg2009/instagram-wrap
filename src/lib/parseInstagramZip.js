@@ -411,11 +411,9 @@ export function computeStatsFromParsed(parsed, { timeframe = 'alltime', excluded
   let maxMs = null;
 
   const threadsSummary = [];
+  const allChatOptions = [];
 
   for (const thread of parsed.threads.values()) {
-    if (excludedSet.has(thread.folder)) continue;
-    reactionStubsExcluded += thread.reactionStubs || 0;
-
     const isSelfChat =
       thread.participants.length <= 1 &&
       (!thread.participants[0] || thread.participants[0] === selfName);
@@ -424,6 +422,21 @@ export function computeStatsFromParsed(parsed, { timeframe = 'alltime', excluded
     if (displayTitle === 'Instagram user') {
       displayTitle = `Instagram user (${thread.folder.split('_').pop().slice(-4)})`;
     }
+
+    const isExcluded = excludedSet.has(thread.folder);
+    if (isExcluded) {
+      if (!isSelfChat) {
+        let rawCount = 0;
+        for (const msg of thread.messages) {
+          if (inTimeframe(msg.t || 0, timeframe)) rawCount += 1;
+        }
+        if (rawCount > 0) {
+          allChatOptions.push({ folder: thread.folder, title: displayTitle, count: rawCount, excluded: true });
+        }
+      }
+      continue;
+    }
+    reactionStubsExcluded += thread.reactionStubs || 0;
 
     let sent = 0;
     let received = 0;
@@ -505,6 +518,12 @@ export function computeStatsFromParsed(parsed, { timeframe = 'alltime', excluded
     }
 
     if (!isSelfChat && sent + received > 0) {
+      allChatOptions.push({
+        folder: thread.folder,
+        title: displayTitle,
+        count: sent + received,
+        excluded: false,
+      });
       threadsSummary.push({
         folder: thread.folder,
         title: displayTitle,
@@ -520,6 +539,7 @@ export function computeStatsFromParsed(parsed, { timeframe = 'alltime', excluded
   }
 
   threadsSummary.sort((a, b) => b.total_messages - a.total_messages);
+  allChatOptions.sort((a, b) => b.count - a.count);
   const topReelsChats = [...threadsSummary]
     .filter((t) => t.reels_shared > 0)
     .sort((a, b) => b.reels_shared - a.reels_shared)
@@ -601,7 +621,7 @@ export function computeStatsFromParsed(parsed, { timeframe = 'alltime', excluded
     isSample: false,
     timeframe,
     timeframe_label: tfLabels[timeframe] || 'All-Time',
-    allChatOptions: threadsSummary.map((t) => ({ folder: t.folder, title: t.title, count: t.total_messages })),
+    allChatOptions,
     dm_stats: {
       timezone: 'Browser Local Time',
       date_range: {

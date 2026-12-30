@@ -54,3 +54,42 @@ export const SLIDE_META = [
   { id: 'habits', title: 'Habits & Emojis' },
   { id: 'archetype', title: 'Archetype Card' },
 ];
+
+export const FONT_OPTIONS = [
+  { id: 'template', label: 'Template Default', css: '' },
+  { id: 'bricolage', label: 'Bricolage Grotesque', css: "'Bricolage Grotesque', 'Noto Sans Devanagari', sans-serif" },
+  { id: 'serif', label: 'Instrument Serif', css: "'Instrument Serif', 'Noto Sans Devanagari', Georgia, serif" },
+  { id: 'syne', label: 'Syne Bold', css: "'Syne', 'Noto Sans Devanagari', sans-serif" },
+  { id: 'jakarta', label: 'Plus Jakarta Sans', css: "'Plus Jakarta Sans', 'Noto Sans Devanagari', sans-serif" },
+];
+
+export const COLOR_PRESETS = [
+  { name: 'Aurora', accent: '#5B4BFF', accent2: '#06B6D4', bg: '' },
+  { name: 'Sunset', accent: '#FF5E7E', accent2: '#FFB703', bg: '' },
+  { name: 'Emerald', accent: '#10B981', accent2: '#38BDF8', bg: '' },
+  { name: 'Rose Gold', accent: '#FB7185', accent2: '#F59E0B', bg: '' },
+  { name: 'Cyber Lime', accent: '#C8FF2E', accent2: '#00E5FF', bg: '#050608' },
+  { name: 'Crimson', accent: '#E63946', accent2: '#F4A261', bg: '' },
+];
+
+export const DEFAULT_CUSTOMIZATION = {
+  accentColor: '',
+  accent2Color: '',
+  bgColor: '',
+  textColor: '',
+  fontId: 'template',
+  radius: null,       // null = template default, otherwise px (0..52)
+  blur: null,         // null = template default, otherwise px (0..48)
+  orbOpacity: 0.78,   // 0..1
+  showGrid: true,
+  showHandle: true,
+  showTimeframe: true,
+  showProgressBarsInExport: false,
+  customName: '',
+  customHandle: '',
+  customTimeframe: '',
+  customArchetypeTitle: '',
+  customVibeBadge: '',
+  customFooter: '',
+  exportFormat: 'png', // 'png' | 'jpeg'
+};
